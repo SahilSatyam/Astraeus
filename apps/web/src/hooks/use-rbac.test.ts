@@ -8,14 +8,14 @@ describe('useRbac', () => {
     expect(result.current.role).toBe('operator');
   });
 
-  it('operator has full permissions', () => {
+  it('operator has analytical and strategy permissions', () => {
     const { result } = renderHook(() => useRbac());
     const { permissions } = result.current;
 
-    expect(permissions.canApproveRecommendations).toBe(true);
     expect(permissions.canRunAgents).toBe(true);
     expect(permissions.canViewAnalytics).toBe(true);
     expect(permissions.canManageStrategies).toBe(true);
+    expect('canApproveRecommendations' in permissions).toBe(false);
   });
 });
 
