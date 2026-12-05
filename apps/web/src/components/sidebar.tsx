@@ -11,23 +11,8 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  // Research
-  { label: 'Data Health', href: '/research/data-health', icon: '📊', group: 'Research' },
-  { label: 'Features', href: '/research/features', icon: '🧮', group: 'Research' },
-  { label: 'News & Sentiment', href: '/research/news', icon: '📰', group: 'Research' },
-  { label: 'AI Copilot', href: '/research/copilot', icon: '🤖', group: 'Research' },
-
-  // Quant
-  { label: 'Backtests', href: '/quant/backtests', icon: '📈', group: 'Quant' },
-  { label: 'Optimization', href: '/quant/optimization', icon: '⚙️', group: 'Quant' },
-
-  // Portfolio
-  { label: 'Holdings', href: '/portfolio/holdings', icon: '💼', group: 'Portfolio' },
-  { label: 'Exposures', href: '/portfolio/exposures', icon: '📐', group: 'Portfolio' },
-  { label: 'Attribution', href: '/portfolio/attribution', icon: '🎯', group: 'Portfolio' },
-
-  // Recommendations
-  { label: 'Approve', href: '/recommendations/approve', icon: '✅', group: 'Recommendations' },
+  { label: 'Overview', href: '/', icon: '🏠', group: 'Workspace' },
+  { label: 'Data Health', href: '/data-health', icon: '📊', group: 'Research' },
 ];
 
 export function Sidebar() {
@@ -39,10 +24,12 @@ export function Sidebar() {
     <aside className="w-52 flex-shrink-0 border-r border-[var(--color-border)] bg-[var(--color-bg-surface)] overflow-y-auto">
       {/* Logo */}
       <div className="px-4 py-3 border-b border-[var(--color-border-muted)]">
-        <h1 className="text-sm font-bold text-[var(--color-text-primary)] tracking-tight">
-          ASTRAEUS
-        </h1>
-        <p className="text-[10px] text-[var(--color-text-muted)]">Research Terminal</p>
+        <Link href="/" className="block">
+          <h1 className="text-sm font-bold text-[var(--color-text-primary)] tracking-tight">
+            ASTRAEUS
+          </h1>
+          <p className="text-[10px] text-[var(--color-text-muted)]">Research Terminal</p>
+        </Link>
       </div>
 
       {/* Navigation */}
@@ -53,7 +40,10 @@ export function Sidebar() {
               {group}
             </h2>
             {NAV_ITEMS.filter((item) => item.group === group).map((item) => {
-              const active = pathname === item.href || pathname?.startsWith(item.href + '/');
+              const active =
+                item.href === '/'
+                  ? pathname === '/'
+                  : pathname === item.href || Boolean(pathname?.startsWith(item.href + '/'));
               return (
                 <Link
                   key={item.href}

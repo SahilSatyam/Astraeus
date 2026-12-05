@@ -7,13 +7,11 @@
  * it never trusts the frontend for security decisions.
  *
  * In scope mode (single-user), the role is always 'operator' with full access.
- * The scaffolding stays for resume-relevance and future multi-user support.
  */
 
 export type Role = 'operator' | 'analyst' | 'viewer';
 
 export interface Permission {
-  canApproveRecommendations: boolean;
   canRunAgents: boolean;
   canViewAnalytics: boolean;
   canManageStrategies: boolean;
@@ -21,19 +19,16 @@ export interface Permission {
 
 const ROLE_PERMISSIONS: Record<Role, Permission> = {
   operator: {
-    canApproveRecommendations: true,
     canRunAgents: true,
     canViewAnalytics: true,
     canManageStrategies: true,
   },
   analyst: {
-    canApproveRecommendations: true,
     canRunAgents: true,
     canViewAnalytics: true,
     canManageStrategies: false,
   },
   viewer: {
-    canApproveRecommendations: false,
     canRunAgents: false,
     canViewAnalytics: true,
     canManageStrategies: false,

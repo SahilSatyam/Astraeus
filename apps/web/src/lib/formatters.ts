@@ -48,17 +48,18 @@ export function deltaColor(value: number): string {
   return 'text-muted';
 }
 
-/** Format a timestamp to locale time string. */
+/** Format a timestamp to UTC time string. */
 export function formatTime(iso: string): string {
   return new Date(iso).toLocaleTimeString('en-US', {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
     hour12: false,
+    timeZone: 'UTC',
   });
 }
 
-/** Format a date to YYYY-MM-DD. */
+/** Format a date to YYYY-MM-DD in UTC. */
 export function formatDate(iso: string): string {
   return new Date(iso).toISOString().slice(0, 10);
 }

@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, useEffect } from 'react';
+import type { IChartApi } from 'lightweight-charts';
 
 export interface CandleData {
   time: string;
@@ -19,11 +20,11 @@ interface PriceChartProps {
 
 /**
  * Lightweight Charts (TradingView) — for price-only candle views.
- * Dynamic import to avoid bundle bloat. Uses v5 API.
+ * Dynamic import to avoid bundle bloat. Uses v5 addSeries API.
  */
 export function PriceChart({ data, height = 400, className = '' }: PriceChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const chartRef = useRef<{ remove: () => void } | null>(null);
+  const chartRef = useRef<IChartApi | null>(null);
 
   useEffect(() => {
     let disposed = false;
@@ -31,11 +32,15 @@ export function PriceChart({ data, height = 400, className = '' }: PriceChartPro
     async function init() {
       if (!containerRef.current) return;
 
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const LWC = await import('lightweight-charts') as any;
-      const { createChart, ColorType } = LWC;
+      const {
+        createChart,
+        ColorType,
+        LineStyle,
+        CandlestickSeries,
+        HistogramSeries,
+      } = await import('lightweight-charts');
 
-      if (disposed) return;
+      if (disposed || !containerRef.current) return;
 
       const chart = createChart(containerRef.current, {
         height,
@@ -49,8 +54,8 @@ export function PriceChart({ data, height = 400, className = '' }: PriceChartPro
           horzLines: { color: '#21262d' },
         },
         crosshair: {
-          vertLine: { color: '#58a6ff', width: 1, style: 2 },
-          horzLine: { color: '#58a6ff', width: 1, style: 2 },
+          vertLine: { color: '#58a6ff', width: 1, style: LineStyle.Dashed },
+          horzLine: { color: '#58a6ff', width: 1, style: LineStyle.Dashed },
         },
         timeScale: {
           borderColor: '#30363d',
@@ -61,7 +66,7 @@ export function PriceChart({ data, height = 400, className = '' }: PriceChartPro
         },
       });
 
-      const candleSeries = chart.addCandlestickSeries({
+      const candleSeries = chart.addSeries(CandlestickSeries, {
         upColor: '#3fb950',
         downColor: '#f85149',
         borderUpColor: '#3fb950',
@@ -81,8 +86,11 @@ export function PriceChart({ data, height = 400, className = '' }: PriceChartPro
       );
 
       // Volume histogram if data has volume
-      if (data.some((d) => d.volume !== undefined)) {
-        const volumeSeries = chart.addHistogramSeries({
+      const volumeData = data.filter(
+        (d): d is CandleData & { volume: number } => d.volume !== undefined,
+      );
+      if (volumeData.length > 0) {
+        const volumeSeries = chart.addSeries(HistogramSeries, {
           priceFormat: { type: 'volume' },
           priceScaleId: 'volume',
         });
@@ -92,13 +100,11 @@ export function PriceChart({ data, height = 400, className = '' }: PriceChartPro
         });
 
         volumeSeries.setData(
-          data
-            .filter((d) => d.volume !== undefined)
-            .map((d) => ({
-              time: d.time,
-              value: d.volume!,
-              color: d.close >= d.open ? 'rgba(63, 185, 80, 0.3)' : 'rgba(248, 81, 73, 0.3)',
-            })),
+          volumeData.map((d) => ({
+            time: d.time,
+            value: d.volume,
+            color: d.close >= d.open ? 'rgba(63, 185, 80, 0.3)' : 'rgba(248, 81, 73, 0.3)',
+          })),
         );
       }
 
