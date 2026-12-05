@@ -5,9 +5,12 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
+from astraeus_contracts import ProblemDetails
 from astraeus_observability import bind_request_context, clear_request_context
 from opentelemetry import trace
 from starlette.middleware.base import BaseHTTPMiddleware
+
+from astraeus_api.errors import _current_trace_id, _problem_response
 
 if TYPE_CHECKING:
     from starlette.middleware.base import RequestResponseEndpoint
@@ -16,6 +19,10 @@ if TYPE_CHECKING:
 
 
 _REQUEST_ID_HEADER = "x-request-id"
+_MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_HEALTH_PATHS = frozenset(
+    {"/health", "/healthz", "/readyz", "/version", "/metrics", "/health/live", "/health/ready"}
+)
 
 
 class RequestContextMiddleware(BaseHTTPMiddleware):
@@ -37,3 +44,33 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
 
         response.headers[_REQUEST_ID_HEADER] = request_id
         return response
+
+
+class ReadOnlyDemoMiddleware(BaseHTTPMiddleware):
+    """Reject non-health mutating requests with RFC 7807 403 in read-only demo mode."""
+
+    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+        settings = getattr(request.app.state, "settings", None)
+        auth_settings = getattr(request.app.state, "auth_settings", None)
+        read_only_demo = (
+            bool(settings.read_only_demo)
+            if settings is not None
+            else bool(auth_settings is not None and auth_settings.read_only_demo)
+        )
+        if (
+            read_only_demo
+            and request.method.upper() in _MUTATING_METHODS
+            and request.url.path not in _HEALTH_PATHS
+        ):
+            return _problem_response(
+                ProblemDetails(
+                    type="https://astraeus.dev/errors/astraeus.api.read_only_demo",
+                    title="Forbidden",
+                    status=403,
+                    detail="Mutations are disabled in read-only demo mode.",
+                    code="astraeus.api.read_only_demo",
+                    instance=request.url.path,
+                    trace_id=_current_trace_id(),
+                )
+            )
+        return await call_next(request)

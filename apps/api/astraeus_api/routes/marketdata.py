@@ -11,7 +11,7 @@ Endpoints:
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated
 
 from astraeus_domain import AstraeusError
 from astraeus_domain.exceptions import NotFoundError
@@ -23,11 +23,18 @@ from astraeus_marketdata.adapters.yahoo import YahooAdapter
 from astraeus_marketdata.dlq import get_dlq_entries
 from astraeus_marketdata.ingestion import IngestionRun, run_ingestion
 from astraeus_marketdata.models import DataGap, DataLineage, IngestionRunRecord, MarketBarRaw
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from astraeus_api.deps import DbSession, SettingsDep
+from astraeus_api.deps import (
+    DbSession,
+    Principal,
+    Role,
+    SettingsDep,
+    get_current_user,
+    require_role,
+)
 
 if TYPE_CHECKING:
     from astraeus_marketdata.adapters.base import BaseAdapter
@@ -103,6 +110,7 @@ async def backfill(
     request: BackfillRequest,
     session: DbSession,
     settings: SettingsDep,
+    user: Annotated[Principal, Depends(require_role(Role.OPERATOR, Role.SERVICE))],
 ) -> BackfillResponse:
     """Start a market data backfill for the given symbols and date range."""
     # Select adapter based on source
@@ -175,6 +183,7 @@ async def backfill(
 async def get_run(
     run_id: str,
     session: DbSession,
+    user: Annotated[Principal, Depends(get_current_user)],
 ) -> BackfillResponse:
     """Get the status of a previous ingestion run."""
     # Check in-memory cache first (for active runs)
@@ -217,6 +226,7 @@ async def get_run(
 @router.get("/lineage", response_model=list[LineageEntry], summary="Query data lineage")
 async def get_lineage(
     session: DbSession,
+    user: Annotated[Principal, Depends(get_current_user)],
     table: str = Query(default="market_bars_raw", description="Target table"),
     symbol: str | None = Query(default=None, description="Filter by symbol"),
     limit: int = Query(default=50, le=500),
@@ -250,6 +260,7 @@ async def get_lineage(
 @router.get("/gaps", response_model=list[GapEntry], summary="List data gaps")
 async def get_gaps(
     session: DbSession,
+    user: Annotated[Principal, Depends(get_current_user)],
     symbol: str | None = Query(default=None),
     resolved: bool = Query(default=False, description="Include resolved gaps"),
     limit: int = Query(default=100, le=1000),
@@ -281,6 +292,7 @@ async def get_gaps(
 @router.get("/bars", response_model=list[BarEntry], summary="Query stored bars")
 async def get_bars(
     session: DbSession,
+    user: Annotated[Principal, Depends(get_current_user)],
     symbol: str = Query(..., description="Ticker symbol"),
     start: date | None = Query(default=None),
     end: date | None = Query(default=None),
@@ -345,6 +357,7 @@ class DLQEntryResponse(BaseModel):
 @router.get("/dlq", response_model=list[DLQEntryResponse], summary="List DLQ entries")
 async def get_dlq(
     session: DbSession,
+    user: Annotated[Principal, Depends(get_current_user)],
     source: str | None = Query(default=None, description="Filter by source"),
     limit: int = Query(default=50, le=500),
 ) -> list[DLQEntryResponse]:
@@ -397,6 +410,7 @@ class ReplayResponse(BaseModel):
 async def replay(
     request: ReplayRequest,
     session: DbSession,
+    user: Annotated[Principal, Depends(require_role(Role.OPERATOR, Role.SERVICE))],
 ) -> ReplayResponse:
     """Re-emit raw rows into the outbox for a given source and date window.
 
@@ -495,6 +509,7 @@ async def replay(
 @router.get("/runs", response_model=list[BackfillResponse], summary="List recent runs")
 async def list_runs(
     session: DbSession,
+    user: Annotated[Principal, Depends(get_current_user)],
     source: str | None = Query(default=None, description="Filter by source"),
     status: str | None = Query(default=None, description="Filter by status"),
     limit: int = Query(default=20, le=100),

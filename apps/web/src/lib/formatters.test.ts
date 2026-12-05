@@ -7,6 +7,8 @@ import {
   formatDelta,
   formatDeltaPercent,
   deltaColor,
+  formatTime,
+  formatDate,
   formatDuration,
   truncate,
 } from './formatters';
@@ -130,5 +132,17 @@ describe('truncate', () => {
 
   it('handles exact length', () => {
     expect(truncate('hello', 5)).toBe('hello');
+  });
+});
+
+describe('formatDate and formatTime UTC consistency', () => {
+  it('formats UTC timestamps consistently across day boundaries', () => {
+    const utcIso = '2026-12-05T23:45:12Z';
+    expect(formatDate(utcIso)).toBe('2026-12-05');
+    expect(formatTime(utcIso)).toBe('23:45:12');
+
+    const offsetIso = '2026-12-05T23:45:12-05:00';
+    expect(formatDate(offsetIso)).toBe('2026-12-06');
+    expect(formatTime(offsetIso)).toBe('04:45:12');
   });
 });

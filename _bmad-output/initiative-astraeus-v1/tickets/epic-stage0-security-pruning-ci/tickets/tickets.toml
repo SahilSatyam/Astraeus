@@ -1,0 +1,46 @@
+# Agreed entries for epic-stage0-security-pruning-ci; table order is build order.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Harden API auth, contracts, SQL routes, and demo guard"
+description = "Secures FastAPI routes, removes SQL feature routes, fixes runtime contracts, and enforces READ_ONLY_DEMO rules—handing off verified JWT auth and API wiring to Stories 2 and 3."
+verify = "Unauthenticated non-health FastAPI requests return 401 in prod, /features/register returns 404, contract models validate at import, and READ_ONLY_DEMO returns 403 on mutations."
+covers = ["E01-REQ-01", "E01-REQ-02", "E01-REQ-03", "E01-REQ-04", "E01-REQ-05", "E01-REQ-06", "E01-REQ-07", "E01-REQ-08"]
+okrs = ["OKR-3"]
+invariants = ["INV-1", "INV-3", "INV-4", "INV-7"]
+context = ["_bmad-output/initiative-astraeus-v1/arch-spine-astraeus-v1/arch-spine-astraeus-v1.md"]
+after = []
+hitl = false
+risk = "high"
+refine = true
+
+[[entry]]
+id = 2
+type = "story"
+title = "Repair Next.js navigation, charts, and signed BFF proxy"
+description = "Consuming Story 1's HS256 JWT verification and READ_ONLY_DEMO API support, repairs Next.js navigation/PriceChart/tooling and signed BFF proxy—unblocking Story 3's Web CI gate."
+verify = "Retained Next.js links resolve without 404, PriceChart renders on lightweight-charts v5, vitest/eslint/tsc/build pass, and /api/proxy/* sends signed <=300s HS256 JWTs or enforces demo mode."
+covers = ["E01-REQ-09", "E01-REQ-10", "E01-REQ-11", "E01-REQ-12", "E01-REQ-13", "E01-REQ-14", "E01-REQ-15"]
+okrs = ["OKR-1", "OKR-4"]
+invariants = ["INV-1", "INV-7"]
+context = ["_bmad-output/initiative-astraeus-v1/arch-spine-astraeus-v1/arch-spine-astraeus-v1.md"]
+after = [1]
+hitl = false
+risk = "medium"
+refine = true
+
+[[entry]]
+id = 3
+type = "story"
+title = "Prune dead execution/CUDA bloat and enforce truthful CI"
+description = "Consuming Story 1's hardened API wiring and Story 2's repaired Web checks, deletes dead/CUDA modules, updates Dockerfiles/audits/README, and enforces the full Python + Web CI gate."
+verify = "CI passes ruff, retained pytest, and Story 2's Web checks before deploy.yml runs; core apps/api Docker image builds <= 800 MB without torch; import_audit and env-lint pass."
+covers = ["E01-REQ-16", "E01-REQ-17", "E01-REQ-18", "E01-REQ-19", "E01-REQ-20"]
+okrs = ["OKR-3", "OKR-4", "OKR-6"]
+invariants = ["INV-1", "INV-6"]
+context = ["_bmad-output/initiative-astraeus-v1/arch-spine-astraeus-v1/arch-spine-astraeus-v1.md"]
+after = [1, 2]
+hitl = false
+risk = "medium"
+refine = true

@@ -86,3 +86,11 @@ def test_strong_secrets_pass_in_prod() -> None:
     minio = MinIOSettings(secret_key=SecretStr("not-the-default"))
     s = Settings(env=Environment.PROD, db=db, minio=minio)
     assert s.env is Environment.PROD
+
+
+@pytest.mark.unit
+def test_read_only_demo_defaults_false_and_reads_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ASTRAEUS_READ_ONLY_DEMO", raising=False)
+    assert Settings().read_only_demo is False
+    monkeypatch.setenv("ASTRAEUS_READ_ONLY_DEMO", "true")
+    assert Settings().read_only_demo is True
