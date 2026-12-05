@@ -1,5 +1,7 @@
 # Deployment Architecture
 
+Astraeus runs on a single VPS via Docker Compose (`api`, `workers`, and `web`).
+
 ## Environments
 
 | Environment | Purpose | Infrastructure |
@@ -15,7 +17,6 @@ graph TD
     subgraph "Developer Machine"
         subgraph "Docker Compose Stack"
             API[API :8000]
-            OMS[OMS :8001]
             Workers[Workers]
             PG[(PostgreSQL + TimescaleDB :5432)]
             Redis[(Redis :6379)]
@@ -31,8 +32,6 @@ graph TD
 
     API --> PG
     API --> Redis
-    OMS --> PG
-    OMS --> Redis
     Workers --> PG
     Workers --> Redis
     Prometheus --> API
@@ -61,7 +60,6 @@ graph TD
         subgraph "Docker Compose"
             Caddy[Caddy :80/:443]
             API[API Service]
-            OMS[OMS Service]
             Workers[Workers]
             Web[Web App]
             PG[(PostgreSQL + TimescaleDB)]
@@ -74,12 +72,9 @@ graph TD
     CF --> Caddy
     Caddy -->|"/*"| Web
     Caddy -->|"/api/*, /ws/*"| API
-    Caddy -->|"/oms/*"| OMS
     API --> PG
     API --> Redis
     API --> MinIO
-    OMS --> PG
-    OMS --> Redis
     Workers --> PG
     Workers --> Redis
     Workers --> MinIO
@@ -91,7 +86,6 @@ graph TD
 | Service | Memory Limit |
 |---------|:------------:|
 | API | 1 GB |
-| OMS | 512 MB |
 | Workers | 4 GB |
 | Web | 512 MB |
 | PostgreSQL | 4 GB |
@@ -101,10 +95,9 @@ graph TD
 
 | Image | Base | Build Context | Registry |
 |-------|------|---------------|----------|
-| `astraeus-api` | `python:3.12-slim` | `apps/api/Dockerfile` | `ghcr.io/{owner}/astraeus-api` |
-| `astraeus-workers` | `python:3.12-slim` | `apps/workers/Dockerfile` | `ghcr.io/{owner}/astraeus-workers` |
+| `astraeus-api` | `python:3.14-slim` | `apps/api/Dockerfile` | `ghcr.io/{owner}/astraeus-api` |
+| `astraeus-workers` | `python:3.14-slim` | `apps/workers/Dockerfile` | `ghcr.io/{owner}/astraeus-workers` |
 | `astraeus-web` | Node.js | `apps/web/Dockerfile` | `ghcr.io/{owner}/astraeus-web` |
-| `astraeus-oms` | Shares `astraeus-api` image | Same as API | Same as API |
 
 **Multi-stage Build (API example):**
 1. **Builder stage:** Install uv, sync dependencies (frozen lockfile, no dev deps)
@@ -112,7 +105,7 @@ graph TD
 
 **Security Hardening:**
 - Non-root user (`astraeus:astraeus`)
-- Minimal base image (`python:3.12-slim`)
+- Minimal base image (`python:3.14-slim`)
 - No dev dependencies in production
 - Built-in healthcheck via Python urllib
 
@@ -123,7 +116,6 @@ graph TD
     handle /*        → reverse_proxy web:3000
     handle /api/*    → reverse_proxy api:8000
     handle /ws/*     → reverse_proxy api:8000
-    handle /oms/*    → reverse_proxy oms:8001
 }
 ```
 
@@ -164,12 +156,7 @@ flowchart LR
 5. Restart services with `docker compose up -d --remove-orphans`
 6. Prune old images
 
-**Infrastructure Lint (infra-lint.yml):**
-- Terraform validate (dev, staging, prod)
-- TFLint
-- Helm lint + template
-- kubeconform schema validation
-- Policy checks (no `latest` tags, no hardcoded secrets)
+**Security Scan (infra-lint.yml):**
 - gitleaks secret scanning
 - Trivy config scan
 
@@ -207,7 +194,6 @@ flowchart TD
         Caddy[Caddy :80/:443]
         subgraph "Docker Bridge Network"
             API[api:8000]
-            OMS[oms:8001]
             Web[web:3000]
             Workers[workers]
             PG[postgres:5432]
@@ -218,7 +204,6 @@ flowchart TD
 
     Client --> DNS --> WAF --> Caddy
     Caddy --> API
-    Caddy --> OMS
     Caddy --> Web
 ```
 
@@ -227,17 +212,3 @@ flowchart TD
 - All inter-service communication is on the Docker bridge network
 - Database and Redis are not exposed externally in production
 - Services reference each other by Docker DNS names
-
-## Kubernetes (Planned — Phase 10)
-
-Infrastructure for Kubernetes deployment is scaffolded:
-- Helm charts in `apps/*/deploy/chart/`
-- Terraform modules in `infra/terraform/envs/{dev,staging,prod}`
-- Kind bootstrap script in `infra/kind/bootstrap.sh`
-- GitOps manifests in `gitops/`
-
-**Make targets:**
-- `make dev-k8s` — Spin up local kind cluster
-- `make helm-lint` — Lint all Helm charts
-- `make tf-validate` — Validate Terraform modules
-- `make tf-plan` — Plan against dev environment

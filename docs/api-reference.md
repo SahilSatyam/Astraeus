@@ -2,11 +2,8 @@
 
 ## Overview
 
-Astraeus exposes two HTTP services:
-- **API Service** (port 8000) — Main platform API
-- **OMS Service** (port 8001) — Order Management System
-
-Both services generate OpenAPI schemas accessible at `/docs` (Swagger UI) and `/redoc`.
+Astraeus exposes one HTTP service:
+- **API Service** (port 8000) — Quantitative analysis & research platform API (OpenAPI docs at `/docs` and `/redoc`)
 
 ## Authentication
 
@@ -92,7 +89,7 @@ Returns Prometheus text format metrics. Not included in OpenAPI schema.
 }
 ```
 
-**Valid workflows:** `trade_thesis`, `daily_brief`, `portfolio_commentary`, `risk_drilldown`
+**Valid workflows:** `research_thesis` (or `trade_thesis`), `daily_brief`, `portfolio_commentary`, `risk_drilldown`
 
 **Response 202:**
 ```json
@@ -141,99 +138,6 @@ Returns Prometheus text format metrics. Not included in OpenAPI schema.
   "total_duration_ms": 3400
 }
 ```
-
----
-
-## Order Management System (OMS)
-
-### POST /oms/orders — Submit Order
-
-**Auth:** Required (`write:orders` permission — Operator or Service role)
-
-**Request:**
-```json
-{
-  "client_order_id": "strategy-abc-20260531-001",
-  "account_id": "paper-001",
-  "strategy_id": "momentum_v2",
-  "symbol": "AAPL",
-  "side": "buy",
-  "qty": 100,
-  "order_type": "limit",
-  "limit_price": 185.50,
-  "tif": "DAY"
-}
-```
-
-**Response 201:** Order created
-```json
-{
-  "order_id": "...",
-  "client_order_id": "strategy-abc-20260531-001",
-  "state": "submitted",
-  "symbol": "AAPL",
-  "side": "buy",
-  "qty": 100,
-  "created_at": "2026-05-31T10:00:00Z"
-}
-```
-
-**Response 200:** Idempotent — order already exists (returns existing)
-
-**Response 423:** Kill switch is armed
-```json
-{"detail": "Kill switch armed: global"}
-```
-
-**Response 422:** Risk check failed
-
-### POST /oms/orders/{order_id}/cancel — Cancel Order
-
-**Auth:** Required (`write:orders` permission)
-
-**Request:**
-```json
-{"reason": "Strategy signal reversed"}
-```
-
-**Response 200:** Order cancelled
-
-**Response 400:** Invalid state transition
-
-### GET /oms/orders/{order_id} — Get Order
-
-**Auth:** Required (any authenticated user)
-
-### GET /oms/orders — List Orders
-
-**Auth:** Required
-
-**Query Parameters:**
-- `account_id` (optional) — Filter by account
-- `strategy_id` (optional) — Filter by strategy
-
-**Response 200:** Array of up to 100 orders, newest first
-
----
-
-## Kill Switch
-
-### POST /killswitch/arm — Arm Kill Switch
-
-**Auth:** Required (`write:kill_switch` permission)
-
-**Request:**
-```json
-{"scope": "global", "reason": "Market volatility"}
-```
-
-### POST /killswitch/disarm — Disarm Kill Switch
-
-**Auth:** Required (`write:kill_switch` permission)
-
-### GET /killswitch/status — Get Kill Switch State
-
-**Auth:** Required
 
 ---
 

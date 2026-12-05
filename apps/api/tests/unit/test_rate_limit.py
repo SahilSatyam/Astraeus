@@ -160,8 +160,6 @@ class TestRateLimitConfig:
     def test_defaults_when_env_unset(self, monkeypatch: pytest.MonkeyPatch) -> None:
         for var in (
             "ASTRAEUS_RATE_LIMIT_GLOBAL",
-            "ASTRAEUS_RATE_LIMIT_OMS_ORDERS",
-            "ASTRAEUS_RATE_LIMIT_KILLSWITCH",
             "ASTRAEUS_RATE_LIMIT_AGENTS_RUNS",
             "ASTRAEUS_RATE_LIMIT_RECO_REPLAY",
             "ASTRAEUS_RATE_LIMIT_WINDOW_SECONDS",
@@ -171,16 +169,16 @@ class TestRateLimitConfig:
         cfg = RateLimitConfig.from_env()
         assert cfg.global_limit == 300
         assert cfg.window_seconds == 60
-        assert cfg.limits["/oms/orders"] == 60
-        assert cfg.limits["/killswitch"] == 10
+        assert cfg.limits["/agents/runs"] == 20
+        assert cfg.limits["/reco/replay"] == 5
 
     @pytest.mark.unit
     def test_env_overrides(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("ASTRAEUS_RATE_LIMIT_OMS_ORDERS", "5")
+        monkeypatch.setenv("ASTRAEUS_RATE_LIMIT_AGENTS_RUNS", "5")
         monkeypatch.setenv("ASTRAEUS_RATE_LIMIT_GLOBAL", "1000")
 
         cfg = RateLimitConfig.from_env()
-        assert cfg.limits["/oms/orders"] == 5
+        assert cfg.limits["/agents/runs"] == 5
         assert cfg.global_limit == 1000
 
     @pytest.mark.unit

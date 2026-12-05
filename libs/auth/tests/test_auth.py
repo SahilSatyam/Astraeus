@@ -20,26 +20,24 @@ def auth_settings() -> AuthSettings:
 
 
 class TestPrincipal:
-    def test_operator_can_trade(self):
+    def test_operator_has_admin_permissions(self):
         p = Principal.from_role("user1", Role.OPERATOR)
-        assert p.can_trade()
-        assert p.can_arm_kill_switch()
+        assert p.has_permission("write:strategies")
+        assert p.has_permission("admin:all")
 
-    def test_analyst_cannot_trade(self):
+    def test_analyst_has_research_permissions(self):
         p = Principal.from_role("user2", Role.ANALYST)
-        assert not p.can_trade()
-        assert not p.can_arm_kill_switch()
+        assert p.has_permission("write:agents")
+        assert not p.has_permission("write:strategies")
 
     def test_viewer_has_minimal_permissions(self):
         p = Principal.from_role("user3", Role.VIEWER)
-        assert not p.can_trade()
-        assert not p.can_arm_kill_switch()
+        assert not p.has_permission("write:agents")
         assert p.has_permission("read:market_data")
 
     def test_service_can_do_everything(self):
-        p = Principal.from_role("recon-worker", Role.SERVICE)
-        assert p.can_trade()
-        assert p.can_arm_kill_switch()
+        p = Principal.from_role("workers", Role.SERVICE)
+        assert p.has_permission("write:strategies")
         assert p.has_permission("admin:all")
 
 
@@ -52,9 +50,9 @@ class TestTokens:
         assert payload["type"] == "access"
 
     def test_create_and_decode_service_token(self, auth_settings: AuthSettings):
-        token = create_service_token("recon-worker", auth_settings)
+        token = create_service_token("workers", auth_settings)
         payload = decode_token(token, auth_settings)
-        assert payload["sub"] == "recon-worker"
+        assert payload["sub"] == "workers"
         assert payload["role"] == "service"
         assert payload["type"] == "service"
 
@@ -74,13 +72,13 @@ class TestTokens:
         principal = token_to_principal(payload)
         assert principal.subject == "sahil"
         assert principal.role == Role.OPERATOR
-        assert principal.can_trade()
+        assert principal.has_permission("admin:all")
 
     def test_unknown_role_defaults_to_viewer(self):
         payload = {"sub": "unknown", "role": "superadmin"}
         principal = token_to_principal(payload)
         assert principal.role == Role.VIEWER
-        assert not principal.can_trade()
+        assert not principal.has_permission("write:agents")
 
 
 class TestAuthSettings:

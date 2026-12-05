@@ -4,14 +4,10 @@ import { useAppStore } from '@/lib/store';
 
 /**
  * Bottom status bar — always visible.
- * Shows: connection state, kill-switch status, active account, keyboard hint.
+ * Shows: connection state, selected ticker, keyboard hint.
  */
 export function StatusBar() {
-  const { wsConnected, killSwitchArmed, activeAccount } = useAppStore();
-
-  const globalArmed = killSwitchArmed['global'] ?? false;
-  const accountArmed = killSwitchArmed[`account:${activeAccount}`] ?? false;
-  const anyArmed = globalArmed || accountArmed;
+  const { wsConnected, selectedTicker } = useAppStore();
 
   return (
     <footer className="h-6 flex items-center justify-between px-3 border-t border-[var(--color-border)] bg-[var(--color-bg-elevated)] text-[11px] text-[var(--color-text-muted)] select-none">
@@ -26,19 +22,11 @@ export function StatusBar() {
           />
           {wsConnected ? 'Connected' : 'Disconnected'}
         </span>
-
-        {/* Kill switch */}
-        {anyArmed && (
-          <span className="flex items-center gap-1 text-[var(--color-kill-armed)] font-semibold">
-            ⚠ KILL SWITCH ARMED
-            {globalArmed ? ' (GLOBAL)' : ` (${activeAccount})`}
-          </span>
-        )}
       </div>
 
       {/* Right */}
       <div className="flex items-center gap-4">
-        <span>Account: {activeAccount}</span>
+        {selectedTicker && <span>Ticker: {selectedTicker}</span>}
         <span>
           <kbd className="px-1 py-0.5 rounded bg-[var(--color-bg-surface)] text-[10px]">⌘K</kbd>{' '}
           Command Palette

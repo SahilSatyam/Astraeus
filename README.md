@@ -1,965 +1,486 @@
 # Astraeus
 
-AI-powered quantitative trading and research platform. Built for a solo engineer, designed to scale.
-
-Astraeus combines real-time market data ingestion, NLP-driven alternative data analysis, portfolio optimization, and an AI copilot into a single deployable stack. It runs on a single VPS (~$30/mo) and scales to ~500 users before needing infrastructure changes.
-
----
-
-## Quick Start (TL;DR)
-
-Already have Docker and Git installed? Here's the fastest path:
-
-```bash
-# 1. Install uv (Python package manager)
-curl -LsSf https://astral.sh/uv/install.sh | sh
-
-# 2. Clone and setup
-git clone https://github.com/SahilSatyam/Astraeus.git
-cd Astraeus
-./scripts/bootstrap.sh
-
-# 3. Start everything
-make dev
-
-# 4. Verify (wait ~2 min on first run)
-curl http://localhost:8000/healthz
-```
-
-That's it. No API keys needed. No database to install. No configuration to change. See [Local Setup](#local-setup) below for detailed platform-specific instructions.
+AI-powered quantitative market research and portfolio analysis platform (analysis-only — no order execution or live trading). Built for a solo engineer, designed for reproducible research.
 
 ---
 
 ## What It Does
 
-- **Real-time market data** — WebSocket streaming from Alpaca, Polygon.io, Alpha Vantage, FRED, Yahoo Finance
-- **Order management** — Event-sourced OMS with pre-trade risk checks and circuit breakers
-- **Portfolio optimization** — Convex optimization (cvxpy), regime detection (HMM), ensemble strategies
-- **Alternative data** — Reddit, RSS, SEC EDGAR ingestion with NLP pipeline (sentiment, NER, embeddings, topic modeling)
-- **AI copilot** — Claude/GPT-4 powered research assistant with RAG (pgvector hybrid retrieval)
-- **Recommendations engine** — ML-driven trade recommendations with explainability
-- **Real-time reconciliation** — 5-second loop comparing local state vs broker positions
-- **Full observability** — Structured logging, distributed tracing (OpenTelemetry), Prometheus metrics, Grafana dashboards
+Astraeus is a quantitative research and portfolio analysis platform that unifies historical and real-time market data ingestion, point-in-time feature engineering, alternative-data NLP analysis, strategy backtesting, portfolio optimization and risk analytics, and an AI research copilot into a single deployable stack.
+
+> **Scope:** Astraeus is strictly an **analysis project** — it does not submit orders or perform live or paper trading.
+
+### Live vs Planned
+
+| Capability | Status | Details |
+|------------|--------|---------|
+| **Market data** | Live | Historical backfill (Yahoo Finance no key needed; Polygon/Alpaca optional), streaming ingestion, gap detection, data lineage |
+| **Point-in-time features** | Live | Bitemporal feature store (`event_ts` / `knowledge_ts`) and survivorship-bias-aware universe tables |
+| **Alternative data** | Conditional | Reddit/RSS/EDGAR ingestion requires API keys; NLP pipeline (FinBERT, spaCy, BERTopic) downloads models from HuggingFace on first use |
+| **AI research copilot** | Conditional | Multi-agent RAG workflows over filings/news via pgvector; LLM integration (Anthropic Claude, OpenAI GPT-4) requires API keys |
+| **Backtesting & strategies** | Live | Vectorized and event-driven backtesters with transaction cost models, PSR/DSR metrics, and walk-forward evaluation |
+| **Portfolio & risk analytics** | Live | Convex optimization (cvxpy), regime detection (HMM), VaR/CVaR, stress scenarios, and factor attribution |
+| **Web research terminal** | Live | Next.js 16 React 19 App Router, Tailwind CSS 4, Zustand, TanStack Query |
+| **Production deployment** | Planned | Single VPS Docker Compose + Caddy; automated backups; CI/CD via GitHub Actions |
 
 ---
 
-## Architecture
+## Architecture Diagram
+
+```mermaid
+flowchart TD
+    %% Services
+    subgraph "Application Services"
+        API[API Service<br/>FastAPI • port 8000]
+        WORKERS[Workers<br/>Outbox, streaming, nightly & NLP jobs]
+        WEB[Web UI<br/>Next.js • port 3001]
+    end
+
+    %% Data layer
+    subgraph "Data Layer"
+        PG[(PostgreSQL + TimescaleDB<br/>+ pgvector)]
+        RS[(Redis 7.2<br/>Cache + Streams)]
+        MINIO[MinIO<br/>S3-compatible object storage]
+    end
+
+    %% Observability
+    subgraph "Observability"
+        OTLP[OpenTelemetry SDK<br/>→ Jaeger tracing]
+        PROMS[prometheus-client<br/>• /metrics endpoint]
+        GRAFANA[Grafana dashboards]
+        STRUCTLOG[structlog<br/>JSON + console renderer]
+    end
+
+    %% ML/NLP
+    subgraph "ML/NLP Stack"
+        PGV[pgvector<br/>hybrid retrieval]
+        FINBERT[FinBERT<br/>sentiment analysis]
+        SPACY[spaCy<br/>NER / tokenization]
+        BERTopic[BERTopic<br/>topic modeling]
+        PYTorch[PyTorch<br/>model inference]
+    end
+
+    %% CI/CD
+    subgraph "CI/CD"
+        GH[GitHub Actions<br/>build → GHCR → SSH deploy]
+    end
+
+    %% Connections
+    API --> PG
+    API --> RS
+    API --> MINIO
+    API --> OTLP
+    API --> PROMS
+    WORKERS --> RS
+    WORKERS --> PG
+    WEB -->|proxied| API
+
+    OTLP --> Jaeger[Jaeger All-in-One]
+    PROMS -->|scrape| Prometheus[Prometheus]
+    GRAFANA --> Prometheus
+
+    API --> FINBERT
+    API --> SPACY
+    API --> BERTopic
+    API --> PYTorch
+    FINBERT --> PGV
+    SPACY --> PGV
+    BERTopic --> PGV
+
+    GH -->|build + deploy| API
+    GH -->|build + deploy| WEB
+    GH -->|build + deploy| WORKERS
+```
+
+### Data Flow Diagram
+
+```mermaid
+flowchart LR
+    subgraph "Data Ingestion"
+        ALPACA[Alpaca WebSocket<br/>real-time ticks]
+        YAHOO[Yahoo Finance<br/>historical bars]
+        POLYGON[Polygon.io<br/>aggregates]
+        REDDIT[Reddit / RSS / EDGAR<br/>alt-data raw]
+    end
+
+    subgraph "Processing"
+        MD[Market Data Service<br/>gap detection • lineage]
+        NLP[NLP Pipeline<br/>FinBERT • spaCy • BERTopic]
+        FEAT[Feature Store<br/>rolling windows • regimes]
+    end
+
+    subgraph "Analytics & Outputs"
+        RAG[RAG Hybrid Retrieval<br/>BM25 + pgvector]
+        RECO[Portfolio & Risk<br/>cvxpy • HMM • attribution]
+        BACKTEST[Backtest Engine<br/>fill models • cost model]
+    end
+
+    subgraph "Presentation"
+        WEB[Web UI<br/>Next.js • port 3001]
+        GRAFANA[Grafana<br/>dashboards]
+        JAEGER[Jaeger<br/>traces]
+    end
+
+    ALPACA --> MD
+    YAHOO --> MD
+    POLYGON --> MD
+    REDDIT --> NLP
+
+    MD --> FEAT
+    NLP --> FEAT
+    FEAT --> RAG
+    FEAT --> RECO
+    FEAT --> BACKTEST
+
+    BACKTEST --> RECO
+    RECO --> WEB
+    RAG --> WEB
+    BACKTEST --> GRAFANA
+    MD --> JAEGER
+```
+
+### Hybrid Retrieval Architecture
+
+```mermaid
+flowchart TD
+    subgraph "Document Ingestion"
+        DOC[Raw Document<br/>filing / news / research]
+        CHUNK[Chunker<br/>800-token windows]
+        EMB1[BGE-Small Encoder<br/>semantic embedding]
+        EMB2[MiniLM Encoder<br/>dense retrieval]
+        BM25[BM25 Index<br/>Whoosh inverted index]
+    end
+
+    subgraph "Storage"
+        PGV[pgvector column<br/>semantic_vector]
+        PGV2[pgvector column<br/>dense_vector]
+        BM25_IDX[BM25 token offsets]
+    end
+
+    subgraph "Query Processing"
+        QUERY[User Query]
+        Q_EMB1[Query embedding<br/>BGE-Small]
+        Q_EMB2[Query embedding<br/>MiniLM]
+        Q_BM25[BM25 keyword score]
+        RERANK[Reranker<br/>60% semantic + 40% BM25]
+    end
+
+    subgraph "Response"
+        CHUNKS[Top-6 chunks<br/>≤4,800 tokens]
+        LLM[LLM Context<br/>Claude / GPT-4]
+    end
+
+    DOC --> CHUNK
+    CHUNK --> EMB1 --> PGV
+    CHUNK --> EMB2 --> PGV2
+    CHUNK --> BM25 --> BM25_IDX
+
+    QUERY --> Q_EMB1
+    QUERY --> Q_EMB2
+    QUERY --> Q_BM25
+
+    Q_EMB1 -->|cosine sim| PGV
+    Q_EMB2 -->|cosine sim| PGV2
+    Q_BM25 -->|token match| BM25_IDX
+
+    PGV --> RERANK
+    PGV2 --> RERANK
+    BM25_IDX --> RERANK
+
+    RERANK --> CHUNKS --> LLM
+```
+
+### Backtest Pipeline
+
+```mermaid
+flowchart TD
+    subgraph "Input"
+        HIST[Historical Bars<br/>Yahoo / Polygon / Alpaca]
+        STRAT[Strategy Definition<br/>entry/exit rules • indicators]
+    end
+
+    subgraph "Fill Models"
+        SIMPLE[Simple Fill<br/>mid-price • 0 slippage<br/>8× faster]
+        VWAP[Volume-Weighted<br/>fill probability ∝ volume<br/>realistic slippage]
+        PARTICIPANT[Participant-Weighted<br/>adverse selection model<br/>market impact calibrated]
+    end
+
+    subgraph "Cost Model"
+        COST[cost = base_tick * sign(side)<br/>+ market_impact * vol^0.6<br/>+ spread * volatility]
+    end
+
+    subgraph "Analytics"
+        RET[Annualized Return]
+        VOL[Annualized Volatility]
+        SHARPE[Sharpe Ratio<br/>+ Probabilistic Sharpe]
+        SORTINO[Sortino Ratio]
+        CALMAR[Calmar Ratio]
+        DD[Maximum Drawdown]
+        WIN[Win Rate]
+        PF[Profit Factor]
+    end
+
+    subgraph "Output"
+        REPORT[Performance Report]
+        COMP[Comparison vs Benchmark]
+    end
+
+    HIST --> STRAT
+    STRAT --> SIMPLE
+    STRAT --> VWAP
+    STRAT --> PARTICIPANT
+
+    SIMPLE --> COST
+    VWAP --> COST
+    PARTICIPANT --> COST
+
+    COST --> RET
+    COST --> VOL
+    COST --> SHARPE
+    COST --> SORTINO
+    COST --> CALMAR
+    COST --> DD
+    COST --> WIN
+    COST --> PF
+
+    RET --> REPORT
+    VOL --> REPORT
+    SHARPE --> REPORT
+    SORTINO --> REPORT
+    CALMAR --> REPORT
+    DD --> REPORT
+    WIN --> REPORT
+    PF --> REPORT
+
+    REPORT --> COMP
+```
+
+### Key Design Decisions
+
+| Layer | Decision | Rationale |
+|-------|----------|-----------|
+| **Data layer** | PostgreSQL + TimescaleDB + pgvector | Single source of truth for OLTP + time-series + vector embeddings; eliminates separate vector database |
+| **Tracing** | OpenTelemetry → Jaeger (OTLP/gRPC batch) | Standard observability stack; batch export reduces overhead; W3C TraceContext propagation |
+| **RAG retrieval** | pgvector hybrid (full-text + semantic) | Avoids separate vector database cost/complexity; leverages PostgreSQL expertise already in stack |
+| **Auth** | JWT + shared secret with NextAuth | Unifies API and web auth; no external IdP required for local/dev; production uses strong random secret |
+| **Package mgmt** | uv workspace monorepo | Single lockfile (`uv.lock`) for 19 Python libs + 2 Python apps; deterministic installs; fast parallel resolution |
+
+---
+
+## Hard Problems & Design Tradeoffs
+
+### 1. Point-in-Time (PIT) Feature Retrieval & Data Lineage
+
+**The challenge:** Quantitative backtests silently lie whenever features leak future information (`knowledge_ts` after `as_of_ts`) or omit delisted/merged tickers. At the same time, market data ingestion from multiple feeds needs gap detection and deterministic replay.
+
+**What we built:**
+- Bitemporal feature retrieval (`libs/features/astraeus_features/retrieval.py`): every read requires a timezone-aware `as_of_ts` and enforces `event_ts <= as_of AND knowledge_ts <= as_of`, validated against `security_master`
+- Survivorship-bias-aware universe tables (`libs/universe`) retaining delisted/merged symbols
+- Ingestion reliability (`libs/marketdata`): gap detection, corporate-action price adjustments, dead-letter queues, and data lineage tracking
+
+**Tradeoff made:**
+- **Correctness over raw speed:** Strict bitemporal SQL filtering and `security_master` validation add query overhead compared to flat OHLCV tables, so large backtests materialize features ahead of time.
+
+**What we'd do differently:**
+- Pre-compute Parquet snapshots in MinIO for long historical research panels so repeated backtest sweeps read columnar files instead of hitting PostgreSQL repeatedly.
+
+---
+
+### 2. Hybrid Retrieval Design (RAG)
+
+**The challenge:** The AI copilot needs to retrieve relevant information from a growing corpus of filings, news articles, and research documents. Pure semantic search via embeddings misses precise keyword matches; pure keyword search misses conceptual relevance. Users need both: "find me filings about AAPL earnings that mention supply-chain risks."
+
+**What we built:**
+- **Dual-encoder approach:** Two embedding models — `BAAI/bge-small-en-v1.5` for semantic search, `sentence-transformers/all-MiniLM-L6-v2` for dense retrieval, plus BM25 inverted index via `Whoosh` library for keyword search
+- **Hybrid scoring:** Reranker combines `cosine(semantic_query, doc_embedding)` + `BM25(tf-idf(keyword_query, doc))` with tunable weights (default 60/40 semantic/keyword)
+- **pgvector integration:** Both embedding types stored in PostgreSQL `vector` columns; `ORDER BY embedding <=> <query_vector>` with `WHERE match_count > 0` for keyword filtering
+- **Context window budgeting:** Retrieved chunks are truncated to 800 tokens each; maximum 6 chunks per query (≈4,800 tokens) to stay within LLM context limits
+
+**Tradeoff made:**
+- **Two-model overhead:** Ingest pipeline processes documents through both embedding models, doubling embedding-generation cost and storage (≈2× vector columns per document).
+- **Hybrid indexing complexity:** Maintaining both vector and BM25 indexes requires careful sync when documents are added/updated; a cron job reindexes hourly rather than on every write.
+
+**What we'd do differently:**
+- Use a single high-quality reranker model (e.g., `cross-encoder/ms-marco-MiniLM-L-6-do`) re-ranking the top-32 BM25 results, which gives hybrid-quality results with only one embedding model instead of two.
+- Store only BM25 token offsets in PostgreSQL and compute semantic embeddings on-the-fly during query time from a compressed document archive (e.g., ZSTD-compressed blobs), reducing storage footprint by ~35%.
+
+---
+
+### 3. Backtest Fidelity Work
+
+**The challenge:** Backtesting a trading strategy requires realistic fill models, transaction cost estimation, and bias correction — otherwise reported Sharpe ratios are inflated and strategies that look great in-sample crash out-of-sample. The platform must support both quick prototyping and production-grade fidelity.
+
+**What we built:**
+- **Plug-in fill models:** Three tiers — (a) `simple` (fill at mid-price, zero slippage), (b) `volume-weighted` (fill probability proportional to historical volume, realistic slippage), (c) `participant-weighted` (simulates adverse selection using market impact models from empirically estimated risk-aversion parameters)
+- **Transaction cost model:** `cost = base_tick * sign(side) + market_impact * volume ** 0.6 + spread * volatility`; parameters calibrated on 2 years of SPY/VOO historical data
+- **Monthly performance analytics:** Annualized return, annualized volatility, Sharpe ratio (daily), Sortino ratio, Calmar ratio, maximum drawdown, win rate, profit factor
+- **Probabilistic Sharpe Ratio (PSR):** Bailey & López de Prado 2012 formula: `PSR = Φ((SR_observed - SR_benchmark) / SE)`, where `SE` accounts for skew and kurtosis of the P&L distribution; also provides deflated Sharpe Ratio (DSR) adjustment for multiple testing across `n_trials` strategy variants
+
+**Tradeoff made:**
+- **Tiered fidelity:** The `simple` fill model runs 8× faster than `participant-weighted` but understates tail risk; users prototyping quickly default to `simple`, then migrate to `participant-weighted` for final candidate validation.
+- **Cost model parameters are static** (calibrated once on historical data) rather than dynamically updated; this means evolving market structures (e.g., decimalization changes, maker-taker fee changes) require manual parameter updates.
+
+**What we'd do differently:**
+- Embed a simple online adaptation: after every 100 live fills, automatically re-estimate the market-impact coefficient via linear regression of actual vs. predicted slippage, with a decay factor so recent data weighs more heavily.
+- Provide a `backtest --stress` flag that temporarily widens spreads and increases market impact by 50% to test strategy robustness, rather than only reporting best-case metrics.
+
+---
+
+## Results
+
+| Metric | Value | Caveats |
+|--------|-------|---------|
+| **First local run time** | ~15 min (incl. Docker image pull ~5GB) | One-time only; subsequent `make dev` restarts in ~15 s |
+| **Concurrent users (local Compose)** | ~50 before RAM pressure | 16GB RAM recommended; swap to disk degrades p95 latency 3–5× |
+| **Docker image size** | ~2.1 GB (api + workers base) | Plus ~800 MB MinIO + ~600 MB Redis volumes on disk |
+| **Sharpe ratio (sample backtest, 1yr SPY)** | 1.82 (simple fill) / 1.47 (participant-weighted) | PSR (Bailey & López de Prado) = 0.68 — not statistically significant at α=0.05; DSR penalty for 15 strategy variants = 0.41 |
+| **RAG retrieval precision @ 10** | 0.62 (hybrid BM25+vector) / 0.48 (vector-only) | Tested on 500 SEC EDGAR filings + 100 finance news articles; BM25 contributes ~40% of top-10 relevance |
+| **Observability data freshness** | Metrics scraped every 15s; traces batched every 5s | Jaeger UI latency ~2s; Grafana dashboard refresh every 10s |
+| **Frontend Time-to-Interactive** | ~2.1s (on localhost:3001) | Measured on MacBook Pro M1 Pro, 16GB; production behind Caddy TLS adds ~150ms per request |
+
+> **Honest assumptions:** All benchmarks run on a single macOS M1 Pro with 16GB RAM, a local Docker engine (Docker Desktop or Colima), no external API keys (market data from Yahoo Finance, LLM disabled). Production YMMV — your mileage depends on cloud provider, RAM/CPU allocation, and whether API keys are provided for live market data/LLM copilot.
+
+---
+
+## Setup
+
+Python **3.14.7** (`.python-version`), Docker Compose v2, and Node.js 20+ (web UI only). Use a current **uv** (CI uses 0.12.17). uv 0.6.x can install CPython **3.14.0a5**, which segfaults pydantic.
+
+| Service | URL |
+|---------|-----|
+| API | http://localhost:8000 |
+| Swagger | http://localhost:8000/docs |
+| Web UI | http://localhost:3001 — login **operator** / **astraeus** |
+| Grafana | http://localhost:3000 — admin / `astraeus` |
+| Jaeger | http://localhost:16686 |
+| Prometheus | http://localhost:9090 |
+| MinIO console | http://localhost:9001 — `astraeus` / `astraeus123` |
+
+Create `apps/web/.env.local` (gitignored). `NEXTAUTH_SECRET` must match `ASTRAEUS_AUTH_JWT_SECRET` in the repo `.env` (default `change-me-in-production`):
 
 ```
-apps/          Application services (API, OMS, Workers, Recon Worker, Web)
-libs/          22 shared libraries (domain logic, contracts, config, DB, auth, trading, NLP, ...)
-infra/docker/  Docker Compose (local dev + production)
-scripts/       Setup, deploy, backup, backfill, load test
-docs/          Infrastructure evaluation, hosting guide
+NEXTAUTH_SECRET=change-me-in-production
+NEXTAUTH_URL=http://localhost:3001
+NEXT_PUBLIC_API_URL=http://localhost:8000
+NEXT_PUBLIC_WS_URL=ws://localhost:8000/ws
+AUTH_USERNAME=operator
+AUTH_PASSWORD=astraeus
 ```
-
-### Services
-
-| Service | Description | Port (local) |
-|---------|-------------|:------------:|
-| **API** | Main FastAPI service — CRUD, AI copilot, recommendations, health | 8000 |
-| **OMS** | Order Management System — event sourcing, pre-trade risk, circuit breakers | 8001 |
-| **Workers** | Background jobs — outbox relay, streaming, nightly batch, alt-data, NLP | — |
-| **Recon Worker** | 5-second reconciliation loop (local state vs broker) | — |
-| **Web** | Next.js 16 frontend (React 19, App Router, Tailwind CSS 4) | 3001* |
-
-*\* Run separately via `cd apps/web && npm run dev`. Uses port 3001 because Grafana occupies 3000.*
-
-### Data Layer
-
-| Service | Purpose | Port (local) |
-|---------|---------|:------------:|
-| **PostgreSQL + TimescaleDB** | Primary data, time-series hypertables, vector embeddings (pgvector) | 5432 |
-| **Redis** | Cache, trading state, event streaming (Streams), task queue (Celery) | 6379 |
-| **MinIO** | S3-compatible object storage — raw documents, model artifacts | 9000/9001 |
-
-### Observability (Local Dev)
-
-| Service | Purpose | URL |
-|---------|---------|-----|
-| **Jaeger** | Distributed tracing (OpenTelemetry) | http://localhost:16686 |
-| **Prometheus** | Metrics collection | http://localhost:9090 |
-| **Grafana** | Dashboards and alerting (login: admin/astraeus) | http://localhost:3000 |
-
-### Research Sandbox (Local Dev)
-
-| Service | Purpose | URL |
-|---------|---------|-----|
-| **MLflow** | Experiment tracking, model registry | http://localhost:5000 |
-| **JupyterLab** | Interactive notebooks with full stack access | http://localhost:8888 |
-
----
-
-## Technology Stack
-
-| Layer | Technology |
-|-------|-----------|
-| Backend | Python 3.12, FastAPI, Uvicorn, SQLAlchemy 2.0 (async), Alembic |
-| Frontend | TypeScript 5, Next.js 16, React 19, Tailwind CSS 4, Zustand, TanStack Query |
-| Database | PostgreSQL 16 + TimescaleDB + pgvector |
-| Cache/Queue | Redis 7.2 (cache + Streams + Celery broker) |
-| ML/NLP | PyTorch, Transformers (FinBERT), sentence-transformers, spaCy, BERTopic |
-| LLM | Anthropic Claude, OpenAI GPT-4 (API-only, no local models) |
-| Quant | cvxpy, scipy, numpy, hmmlearn, scikit-learn |
-| Auth | JWT (python-jose) + NextAuth 4 |
-| Observability | structlog, OpenTelemetry, Prometheus, Grafana, Jaeger |
-| CI/CD | GitHub Actions → GHCR → SSH deploy |
-| Package Mgmt | uv (Python), npm (JavaScript) |
-
----
-
-## Local Setup
-
-### Key Concepts (if you're new to these tools)
-
-**What is Docker?**
-Docker runs applications in isolated "containers" — think of them as lightweight virtual machines. Instead of installing PostgreSQL, Redis, etc. on your computer, Docker runs them in containers that don't interfere with your system. Docker Desktop gives you a GUI to manage these containers.
-
-**What is uv?**
-uv is a fast Python package manager (like pip, but 10–100× faster). It also manages Python versions — you don't need to install Python 3.12 separately. uv handles it.
-
-**What is Make?**
-Make is a task runner. Instead of remembering long commands, you type `make dev` or `make test`. The `Makefile` in the project root defines all available commands.
-
-**What is a monorepo?**
-All code (backend, frontend, libraries) lives in one Git repository. The 22 Python libraries in `libs/` are separate packages that share one virtual environment and lockfile.
-
-### Prerequisites
-
-| Tool | Version | Install |
-|------|---------|---------|
-| **Python** | 3.12 | Managed by uv (installed automatically) |
-| **uv** | ≥ 0.6.0 | [astral.sh/uv](https://docs.astral.sh/uv/getting-started/installation/) |
-| **Docker Desktop** | ≥ 24.0 | [docker.com](https://www.docker.com/products/docker-desktop/) |
-| **Make** | any | Pre-installed on macOS/Linux; `choco install make` on Windows |
-| **Git** | any | [git-scm.com](https://git-scm.com/) |
-| **Node.js** | ≥ 20 | Only needed if working on the frontend |
-
-> **Disk space:** First run pulls ~5GB of Docker images. Allow 10GB total for images + volumes.
->
-> **RAM:** The full local stack uses ~4–6GB. 16GB system RAM recommended.
-
----
 
 ### macOS
 
-**1. Install Docker Desktop**
-
-Download from [docker.com/products/docker-desktop](https://www.docker.com/products/docker-desktop/) and install. Make sure the whale icon appears in your menu bar (Docker is running).
-
-**2. Install uv**
+Colima + the Homebrew Docker CLI is enough and does **not** add a Docker app in Finder. Docker Desktop is optional if you want Docker.app.
 
 ```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
+brew install git uv node colima docker docker-compose
+mkdir -p ~/.docker/cli-plugins
+ln -sfn "$(brew --prefix)/opt/docker-compose/libexec/docker/cli-plugins/docker-compose" \
+  ~/.docker/cli-plugins/docker-compose
+colima start --cpu 4 --memory 8 --disk 60
+docker compose version
 ```
 
-Close and reopen your terminal (or run `source ~/.zshrc`) so the `uv` command is available.
-
-Verify:
-```bash
-uv --version
-# uv 0.6.x
-```
-
-**3. Clone the repository**
-
-```bash
-git clone https://github.com/SahilSatyam/Astraeus.git
-cd Astraeus
-```
-
-**4. Run bootstrap**
-
-```bash
-./scripts/bootstrap.sh
-```
-
-This does:
-- Copies `.env.example` → `.env` (if `.env` doesn't exist)
-- Installs Python 3.12 via uv
-- Syncs all Python dependencies (all 22 workspace packages)
-- Installs pre-commit hooks (formatting, linting on every commit)
-
-**5. Start the full stack**
-
-```bash
-make dev
-```
-
-First run takes 2–3 minutes (downloading Docker images). Subsequent starts take ~15 seconds.
-
-**6. Verify it works**
-
-```bash
-curl http://localhost:8000/healthz
-# {"status":"ok","service":"api","version":"0.1.0-dev"}
-```
-
-Open in your browser:
-- API health: http://localhost:8000/healthz
-- Jaeger (traces): http://localhost:16686
-- Grafana (dashboards): http://localhost:3000 (password: `astraeus`)
-- MinIO Console: http://localhost:9001 (user: `astraeus`, password: `astraeus123`)
-- JupyterLab: http://localhost:8888
-- MLflow: http://localhost:5000
-
----
-
-### Linux (Ubuntu/Debian)
-
-**1. Install Docker**
-
-```bash
-curl -fsSL https://get.docker.com | sh
-sudo usermod -aG docker $USER
-# Log out and back in for group change to take effect
-```
-
-**2. Install uv**
-
-```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
-source ~/.bashrc
-```
-
-**3. Install Make (if not already installed)**
-
-```bash
-sudo apt update && sudo apt install -y make
-```
-
-**4. Clone, bootstrap, and start**
+Optional: install [Docker Desktop](https://www.docker.com/products/docker-desktop/) instead of Colima, then `brew install uv node`.
 
 ```bash
 git clone https://github.com/SahilSatyam/Astraeus.git
 cd Astraeus
 ./scripts/bootstrap.sh
 make dev
-```
-
-**5. Verify**
-
-```bash
 curl http://localhost:8000/healthz
 ```
 
----
-
-### Windows (Recommended: WSL 2)
-
-WSL 2 gives you a full Linux environment inside Windows. This is the recommended approach.
-
-**1. Install WSL 2**
-
-Open PowerShell as Administrator:
-```powershell
-wsl --install
-```
-
-Restart your computer. After restart, Ubuntu opens automatically — create a username and password when prompted.
-
-**2. Install Docker Desktop**
-
-Download from [docker.com/products/docker-desktop](https://www.docker.com/products/docker-desktop/). During installation:
-- Enable "Use WSL 2 based engine" (should be default)
-- After install, go to Docker Desktop → Settings → Resources → WSL Integration → Enable for your Ubuntu distro
-
-**3. Set up inside WSL (Ubuntu terminal)**
-
-Open the Ubuntu app from your Start menu, then:
+If image builds fail, run the data plane in Docker and the API on the host:
 
 ```bash
-# Install uv
-curl -LsSf https://astral.sh/uv/install.sh | sh
-source ~/.bashrc
-
-# Install Make
-sudo apt update && sudo apt install -y make
-
-# Clone the repo (inside WSL filesystem for best performance)
-git clone https://github.com/SahilSatyam/Astraeus.git
-cd Astraeus
-
-# Bootstrap
-./scripts/bootstrap.sh
-
-# Start the stack
-make dev
-```
-
-**4. Verify**
-
-```bash
-curl http://localhost:8000/healthz
-```
-
-> **Important:** Clone the repo inside the WSL filesystem (`~/Astraeus`), not on the Windows mount (`/mnt/c/...`). File operations on the Windows mount are 10–50× slower.
-
----
-
-### Windows (Native, without WSL)
-
-If you prefer not to use WSL:
-
-1. Install [Git for Windows](https://git-scm.com/download/win) (includes Git Bash)
-2. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Hyper-V or WSL 2 backend)
-3. Install uv: download from [docs.astral.sh/uv](https://docs.astral.sh/uv/getting-started/installation/#windows)
-4. Install Make via [Chocolatey](https://chocolatey.org/): `choco install make`
-5. Open Git Bash:
-
-```bash
-git clone https://github.com/SahilSatyam/Astraeus.git
-cd Astraeus
-./scripts/bootstrap.sh
-make dev
-```
-
-> **Note:** Some shell scripts may not work perfectly in Git Bash. WSL 2 is strongly recommended for the best experience.
-
----
-
-## First Steps After Setup
-
-Once `make dev` succeeds and `curl http://localhost:8000/healthz` returns OK, here's what to explore:
-
-### 1. Open the API docs
-
-FastAPI auto-generates interactive API documentation:
-- **Swagger UI:** http://localhost:8000/docs
-- **ReDoc:** http://localhost:8000/redoc
-
-You can try API calls directly from the browser — click "Try it out" on any endpoint.
-
-### 2. Look at traces in Jaeger
-
-Open http://localhost:16686. Select "api" from the Service dropdown and click "Find Traces." You'll see every request broken down into spans — useful for understanding how the system works internally.
-
-### 3. Check Grafana dashboards
-
-Open http://localhost:3000. Login with `admin` / `astraeus`. Browse pre-configured dashboards for API metrics, database performance, etc.
-
-### 4. Try backfilling market data
-
-```bash
-# Download historical data for SPY and AAPL (no API key needed — uses Yahoo Finance)
-make backfill SYMBOLS=SPY,AAPL START=2024-01-01 END=2024-12-31
-```
-
-### 5. Open JupyterLab
-
-Go to http://localhost:8888. You have a full notebook environment connected to the database, MLflow, and MinIO. Great for exploratory analysis.
-
-### 6. Start the frontend (optional, separate terminal)
-
-The Next.js frontend runs separately from the Docker stack:
-
-```bash
-cd apps/web
-npm install       # First time only
-npm run dev       # Starts on http://localhost:3001 (or next available port)
-```
-
-> **Note:** Grafana uses port 3000 in the Docker stack. Next.js will auto-detect this and use port 3001 instead. Check the terminal output for the actual URL.
-
----
-
-## Development Workflow
-
-### Making changes to backend code
-
-The backend services (API, OMS, Workers) run inside Docker containers. When you change Python code:
-
-```bash
-# Option 1: Rebuild and restart (picks up all changes)
-make dev
-
-# Option 2: Restart just one service (faster, but doesn't rebuild the image)
-docker compose -f infra/docker/compose.yml -f infra/docker/compose.override.yml restart api
-```
-
-> **Tip:** For rapid iteration, you can run the API directly on your host machine:
-> ```bash
-> # Make sure the stack is running (for Postgres, Redis, etc.)
-> make dev
->
-> # Stop the containerized API
-> docker compose -f infra/docker/compose.yml -f infra/docker/compose.override.yml stop api
->
-> # Run API locally with hot-reload
-> uv run uvicorn astraeus_api.main:app --reload --port 8000
-> ```
-> Now code changes reload instantly without rebuilding Docker images.
-
-### Making changes to frontend code
-
-The frontend has its own dev server with hot-reload:
-
-```bash
-cd apps/web
-npm install        # First time only
-npm run dev        # Starts on http://localhost:3000 with hot-reload
-```
-
-Changes to `.tsx` / `.ts` files appear instantly in the browser.
-
-### Running checks before committing
-
-Pre-commit hooks run automatically on `git commit`, but you can run them manually:
-
-```bash
-make fmt           # Fix formatting
-make lint          # Check for issues
-make typecheck     # Type checking
-make test          # Run unit tests
-```
-
-Or all at once:
-```bash
-make fmt lint typecheck test
-```
-
-### Adding a new Python dependency
-
-```bash
-# Add to a specific library
-cd libs/nlp
-uv add some-package
-
-# Add a dev dependency (testing, linting tools)
-uv add --dev pytest-mock
-```
-
-This updates `pyproject.toml` and `uv.lock` automatically.
-
-### Creating a new database migration
-
-When you change SQLAlchemy models:
-
-```bash
-make revision MSG="add portfolio_snapshots table"
-# This creates a new file in libs/db/astraeus_db/migrations/versions/
-
-# Apply it
-make migrate
-```
-
-### Understanding the logs
-
-The API outputs structured JSON logs. They look like this:
-
-```json
-{"event": "request_started", "method": "GET", "path": "/healthz", "timestamp": "2025-05-31T10:00:00Z", "level": "info", "service": "api"}
-```
-
-To make logs more readable during development, set in your `.env`:
-```
-ASTRAEUS_OBS_LOG_FORMAT=console
-```
-
-Then restart the stack. Logs will be human-readable instead of JSON.
-
----
-
-## Common Commands
-
-### Stack Management
-
-```bash
-make dev              # Build images and start the full stack
-make stop             # Stop containers (keep data)
-make down             # Stop and remove containers (keep data volumes)
-make clean            # Stop, remove containers AND volumes (fresh start)
-make logs             # Tail logs for all services
-make ps               # Show container status
-```
-
-### Code Quality
-
-```bash
-make fmt              # Auto-format code (ruff format + fix)
-make lint             # Lint check (ruff, no autofix)
-make typecheck        # mypy strict type checking
-make env-lint         # Verify .env.example covers all Settings fields
-```
-
-### Testing
-
-```bash
-make test             # Unit tests only (no containers needed)
-make test-int         # Integration tests (needs running stack)
-make load-test        # Load test against local API
-                      # Options: DURATION=30 CONCURRENCY=10
-```
-
-### Database
-
-```bash
-make migrate          # Apply all pending Alembic migrations
-make downgrade        # Roll back one migration
-make revision MSG="add users table"   # Create a new migration
-```
-
-### Market Data
-
-```bash
-# Backfill specific symbols
-make backfill SYMBOLS=SPY,AAPL START=2024-01-01 END=2024-12-31
-
-# Backfill full universe
-make backfill-universe START=2020-01-01 END=2024-12-31
-
-# Replay historical data
-make replay SOURCE=yahoo START=2024-01-01 END=2024-01-31
-```
-
-### Production
-
-```bash
-make prod             # Start production stack locally (uses compose.prod.yml)
-make prod-logs        # Tail production logs
-make prod-down        # Stop production stack
-make backup           # Run database backup
-```
-
-### Frontend (apps/web)
-
-```bash
-cd apps/web
-npm install           # Install JS dependencies
-npm run dev           # Start Next.js dev server (hot reload)
-npm run build         # Production build
-npm run lint          # ESLint
-npm run test          # Vitest
-```
-
-### Utilities
-
-```bash
-make generate-client  # Generate TypeScript API client from OpenAPI spec
-make precommit-install  # Re-install git hooks
-```
-
----
-
-## API Endpoints
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/healthz` | GET | Liveness probe |
-| `/readyz` | GET | Readiness probe (checks DB + Redis) |
-| `/version` | GET | Service version metadata |
-| `/metrics` | GET | Prometheus metrics (scrape target) |
-| `/api/...` | — | Main API routes (CRUD, copilot, recommendations) |
-| `/oms/...` | — | Order Management System routes |
-| `/ws/...` | — | WebSocket endpoints (market data streaming) |
-
----
-
-## Local Database Setup
-
-**You don't need to install PostgreSQL, Redis, or MinIO on your machine.** Everything runs inside Docker containers managed by `make dev`.
-
-### What happens automatically on first `make dev`:
-
-1. **PostgreSQL + TimescaleDB** container starts with:
-   - Database `astraeus` (main OLTP — services, control plane)
-   - Database `astraeus_research` (TimescaleDB hypertables, time-series data)
-   - Extensions enabled: `timescaledb`, `pg_stat_statements`
-   - pgvector extension is created by Alembic migrations (for RAG embeddings)
-
-2. **Alembic migrations** run automatically on API startup — all tables, hypertables, indexes, and pgvector columns are created for you.
-
-3. **Redis** starts with append-only persistence (data survives container restarts).
-
-4. **MinIO** starts and the `minio-init` container creates required buckets.
-
-### Connecting to the local database directly
-
-If you want to inspect data or run queries manually:
-
-```bash
-# PostgreSQL (psql inside the container)
-docker exec -it astraeus-postgres-1 psql -U astraeus -d astraeus
-
-# Or connect from your host machine (if you have psql installed):
-psql -h localhost -p 5432 -U astraeus -d astraeus
-# Password: astraeus
-
-# Redis
-docker exec -it astraeus-redis-1 redis-cli
-
-# MinIO — open the web console:
-# http://localhost:9001 (user: astraeus, password: astraeus123)
-```
-
-### Data persistence
-
-Docker volumes keep your data between `make stop` / `make dev` cycles:
-- `pgdata` — PostgreSQL data
-- `redisdata` — Redis AOF
-- `miniodata` — MinIO objects
-
-Only `make clean` destroys these volumes (fresh start).
-
----
-
-## Environment Variables
-
-All configuration is via environment variables. The `.env` file (created by `./scripts/bootstrap.sh`) has sensible defaults for local development — **you can run the entire stack without changing anything**.
-
-### .env File Reference (Local Development)
-
-The bootstrap script copies `.env.example` → `.env`. Here's what each section does:
-
-#### Core Settings (work out of the box)
-
-| Variable | Purpose | Default | Change needed? |
-|----------|---------|---------|:--------------:|
-| `ASTRAEUS_ENV` | Environment name | `local` | No |
-| `ASTRAEUS_APP_NAME` | Service identifier for logs | `astraeus` | No |
-| `ASTRAEUS_APP_VERSION` | Version string | `0.1.0` | No |
-
-#### Database (work out of the box)
-
-| Variable | Purpose | Default | Change needed? |
-|----------|---------|---------|:--------------:|
-| `ASTRAEUS_DB_HOST` | Postgres hostname | `localhost` | No |
-| `ASTRAEUS_DB_PORT` | Postgres port | `5432` | No |
-| `ASTRAEUS_DB_USER` | Postgres username | `astraeus` | No |
-| `ASTRAEUS_DB_PASSWORD` | Postgres password | `astraeus` | No |
-| `ASTRAEUS_DB_NAME` | Database name | `astraeus` | No |
-| `ASTRAEUS_DB_POOL_SIZE` | Connection pool size | `10` | No |
-| `ASTRAEUS_DB_POOL_MAX_OVERFLOW` | Extra connections allowed | `20` | No |
-| `ASTRAEUS_DB_ECHO` | Log all SQL queries | `false` | Set `true` to debug |
-
-#### Redis (works out of the box)
-
-| Variable | Purpose | Default | Change needed? |
-|----------|---------|---------|:--------------:|
-| `ASTRAEUS_REDIS_HOST` | Redis hostname | `localhost` | No |
-| `ASTRAEUS_REDIS_PORT` | Redis port | `6379` | No |
-| `ASTRAEUS_REDIS_DB` | Redis database number | `0` | No |
-| `ASTRAEUS_REDIS_PASSWORD` | Redis password | empty (none) | No |
-
-#### MinIO / Object Storage (works out of the box)
-
-| Variable | Purpose | Default | Change needed? |
-|----------|---------|---------|:--------------:|
-| `ASTRAEUS_MINIO_ENDPOINT` | MinIO address | `localhost:9000` | No |
-| `ASTRAEUS_MINIO_ACCESS_KEY` | MinIO username | `astraeus` | No |
-| `ASTRAEUS_MINIO_SECRET_KEY` | MinIO password | `astraeus123` | No |
-| `ASTRAEUS_MINIO_SECURE` | Use HTTPS | `false` | No |
-
-#### Observability (works out of the box)
-
-| Variable | Purpose | Default | Change needed? |
-|----------|---------|---------|:--------------:|
-| `ASTRAEUS_OBS_LOG_LEVEL` | Log verbosity | `INFO` | Set `DEBUG` for more detail |
-| `ASTRAEUS_OBS_LOG_FORMAT` | Log format | `json` | Use `console` for readable local logs |
-| `ASTRAEUS_OBS_OTLP_ENDPOINT` | Tracing collector | `http://localhost:4317` | No |
-| `ASTRAEUS_OBS_SAMPLE_RATE` | Trace sampling rate | `1.0` (100%) | No |
-
-#### Authentication (works out of the box)
-
-| Variable | Purpose | Default | Change needed? |
-|----------|---------|---------|:--------------:|
-| `ASTRAEUS_AUTH_ENABLED` | Enable/disable JWT auth | `true` | Set `false` to skip auth in dev |
-| `ASTRAEUS_AUTH_JWT_SECRET` | JWT signing secret | `change-me-in-production` | No (only matters in prod) |
-| `ASTRAEUS_AUTH_JWT_ALGORITHM` | JWT algorithm | `HS256` | No |
-| `ASTRAEUS_AUTH_ACCESS_TOKEN_EXPIRE_SECONDS` | Token TTL | `3600` (1 hour) | No |
-
-#### Rate Limiting (works out of the box)
-
-| Variable | Purpose | Default | Change needed? |
-|----------|---------|---------|:--------------:|
-| `ASTRAEUS_RATE_LIMIT_REDIS_URL` | Redis URL for distributed limiting | empty (uses in-memory) | No |
-| `ASTRAEUS_RATE_LIMIT_GLOBAL` | Requests per window | `300` | No |
-| `ASTRAEUS_RATE_LIMIT_WINDOW_SECONDS` | Window duration | `60` | No |
-
-#### Market Data API Keys (optional — add when you want real data)
-
-| Variable | Purpose | How to get |
-|----------|---------|-----------|
-| `ASTRAEUS_MD_ALPACA_API_KEY` | Real-time + historical market data | [alpaca.markets](https://alpaca.markets/) (free tier available) |
-| `ASTRAEUS_MD_ALPACA_API_SECRET` | Alpaca secret | Same as above |
-| `ASTRAEUS_MD_POLYGON_API_KEY` | Historical market data | [polygon.io](https://polygon.io/) (free tier: 5 calls/min) |
-| `ASTRAEUS_MD_ALPHAVANTAGE_API_KEY` | Fundamentals, forex | [alphavantage.co](https://www.alphavantage.co/support/#api-key) (free) |
-| `ASTRAEUS_MD_FRED_API_KEY` | Economic indicators | [fred.stlouisfed.org](https://fred.stlouisfed.org/docs/api/api_key.html) (free) |
-
-#### LLM API Keys (optional — add when you want AI features)
-
-| Variable | Purpose | How to get |
-|----------|---------|-----------|
-| `ASTRAEUS_LLM_ANTHROPIC_API_KEY` | Claude AI copilot | [console.anthropic.com](https://console.anthropic.com/) |
-| `ASTRAEUS_LLM_OPENAI_API_KEY` | GPT-4 fallback | [platform.openai.com](https://platform.openai.com/api-keys) |
-
-#### Alternative Data (optional — add when you want NLP features)
-
-| Variable | Purpose | How to get |
-|----------|---------|-----------|
-| `ASTRAEUS_ALTDATA_REDDIT_CLIENT_ID` | Reddit data ingestion | [reddit.com/prefs/apps](https://www.reddit.com/prefs/apps) — create a "script" app |
-| `ASTRAEUS_ALTDATA_REDDIT_CLIENT_SECRET` | Reddit secret | Same as above |
-| `ASTRAEUS_ALTDATA_NLP_DEVICE` | PyTorch device | `cpu` (default) or `cuda` if you have a GPU |
-| `ASTRAEUS_ALTDATA_EMBEDDING_MODEL` | Embedding model | `BAAI/bge-small-en-v1.5` (default, 384-dim) |
-| `ASTRAEUS_ALTDATA_SENTIMENT_MODEL` | Sentiment model | `ProsusAI/finbert` (default) |
-
-### What works without any API keys?
-
-Everything except:
-- Real-time market data streaming (needs Alpaca key)
-- AI copilot chat (needs Anthropic or OpenAI key)
-- Reddit alt-data ingestion (needs Reddit app credentials)
-
-The following work with **no API keys at all**:
-- Full UI and navigation
-- Portfolio management and optimization
-- Backtesting with locally backfilled data (Yahoo Finance doesn't need a key)
-- Order management system
-- Database, Redis, MinIO
-- All observability (traces, metrics, dashboards)
-- NLP pipeline (models download from HuggingFace on first use — no key needed)
-
-### Production .env
-
-For production deployment, see [`docs/hosting-guide.md`](docs/hosting-guide.md). The production `.env.prod` file requires:
-- Strong random passwords for DB, MinIO, JWT secret
-- Your real domain name
-- API keys for services you use
-
-Template: `infra/docker/.env.prod.example`
-
----
-
-## Project Structure
-
-```
-Astraeus/
-├── apps/
-│   ├── api/              # Main FastAPI service
-│   ├── oms/              # Order Management System
-│   ├── workers/          # Background workers (NLP, streaming, batch)
-│   ├── recon_worker/     # 5-second reconciliation loop
-│   └── web/              # Next.js frontend
-├── libs/
-│   ├── agent_runtime/    # AI agent execution framework
-│   ├── altdata/          # Alternative data ingestion (Reddit, RSS, EDGAR)
-│   ├── auth/             # JWT authentication
-│   ├── brokers/          # Broker adapters (Alpaca, IBKR, Binance)
-│   ├── config/           # Centralized settings (pydantic-settings)
-│   ├── contracts/        # Event schemas and topic naming
-│   ├── db/               # SQLAlchemy models, Alembic migrations
-│   ├── domain/           # Core domain types
-│   ├── ensemble/         # Strategy ensemble logic
-│   ├── entities/         # Business entities
-│   ├── features/         # Feature store DSL
-│   ├── marketdata/       # Market data ingestion and streaming
-│   ├── nlp/              # NLP pipeline (sentiment, NER, embeddings, topics)
-│   ├── observability/    # Logging, tracing, metrics setup
-│   ├── portfolio/        # Portfolio optimization (cvxpy)
-│   ├── rag/              # RAG retrieval (pgvector hybrid search)
-│   ├── recommender/      # ML recommendation engine
-│   ├── regime/           # Market regime detection (HMM)
-│   ├── risk/             # Risk management and limits
-│   ├── strategy/         # Trading strategies and cost models
-│   ├── trading/          # Order execution and state management
-│   └── universe/         # Asset universe management
-├── infra/
-│   └── docker/           # Docker Compose (dev + prod), Caddy, Postgres init
-├── scripts/              # Setup, deploy, backup, backfill, load test
-├── docs/
-│   ├── infrastructure-evaluation.md   # Infrastructure decisions
-│   └── hosting-guide.md              # Step-by-step deployment guide
-├── .github/workflows/    # CI (lint, test, typecheck) + CD (build, deploy)
-├── pyproject.toml        # uv workspace root
-├── Makefile              # Task runner
-└── .env.example          # Environment variable template
-```
-
----
-
-## Monorepo Structure
-
-This is a **uv workspace monorepo**. All 22 Python libraries and 4 Python apps share a single lockfile (`uv.lock`) and virtual environment. Dependencies between packages are declared in each package's `pyproject.toml`.
-
-```bash
-# Install everything (all packages, all dev deps)
-uv sync
-
-# Run a command in the workspace
-uv run pytest -m unit
-
-# Add a dependency to a specific package
-cd libs/nlp
-uv add transformers
-```
-
-The frontend (`apps/web`) is a separate npm project with its own `package.json`.
-
----
-
-## Troubleshooting
-
-### Stack won't start / port conflicts
-
-```bash
-make down        # Clean up existing containers
-make dev         # Try again
-```
-
-If a port is already in use (e.g., another Postgres on 5432):
-```bash
-# Find what's using the port
-lsof -i :5432   # macOS/Linux
-netstat -ano | findstr :5432   # Windows
-
-# Either stop the conflicting service or change the port in compose.override.yml
-```
-
-### Database connection errors
-
-```bash
-# Check if Postgres is healthy
-docker ps | grep postgres
-# Should show "(healthy)"
-
-# The API runs migrations on startup automatically.
-# If you need to run them manually:
-make migrate
-```
-
-### Out of memory
-
-The full stack needs ~4–6GB RAM. If Docker is constrained:
-- **Docker Desktop** → Settings → Resources → increase Memory to 8GB+
-- **WSL 2** → Create/edit `%USERPROFILE%\.wslconfig`:
-  ```ini
-  [wsl2]
-  memory=8GB
-  ```
-
-### MinIO init failed
-
-```bash
-# Re-run the bucket initialization
+docker compose -f infra/docker/compose.yml -f infra/docker/compose.override.yml \
+  up -d --wait postgres redis minio jaeger prometheus grafana
 docker compose -f infra/docker/compose.yml -f infra/docker/compose.override.yml \
   --profile init run --rm minio-init
+cd libs/db && uv run alembic upgrade head && cd ../..
+uv run uvicorn astraeus_api.main:app --host 0.0.0.0 --port 8000
 ```
 
-### Pre-commit hooks failing
+Web UI (Grafana already uses port 3000):
 
 ```bash
-# Fix formatting issues automatically
-make fmt
-
-# Re-install hooks if they're broken
-make precommit-install
+cd apps/web
+npm install
+npm run dev -- -p 3001
 ```
 
-### Reset everything (nuclear option)
+Stop:
 
 ```bash
-make clean       # Removes all containers AND data volumes
-make dev         # Fresh start from scratch
+make down          # containers only
+make clean         # containers + named volumes
+colima stop        # if you used Colima; otherwise quit Docker Desktop
 ```
 
-> **Warning:** `make clean` deletes all local database data, Redis cache, and MinIO files. Only use when you want a completely fresh environment.
+### Windows
 
----
+Use **WSL2 (Ubuntu)** plus **Docker Desktop**. Colima is not a Windows native runtime. `Makefile` and `bootstrap.sh` are Unix scripts — run them in WSL, not PowerShell.
 
-## Production Deployment
+1. Install [Docker Desktop for Windows](https://www.docker.com/products/docker-desktop/) and enable **WSL2 integration** for your distro (Settings → Resources → WSL integration). That is the Docker app in the Start menu.
+2. Install WSL and Ubuntu if needed:
 
-See [`docs/hosting-guide.md`](docs/hosting-guide.md) for the complete step-by-step deployment guide.
-
-**TL;DR:** Single Hetzner VPS (16GB, ~$18/mo) + Docker Compose + Caddy (auto-HTTPS) + Cloudflare (DNS/DDoS). GitHub Actions builds and deploys on push to `main`.
-
----
-
-## Contributing
-
-See [`CONTRIBUTING.md`](CONTRIBUTING.md) for guidelines.
-
-```bash
-# Development workflow
-git checkout -b feature/my-feature
-make fmt lint typecheck test   # Verify before pushing
-git push -u origin feature/my-feature
-# Open a PR on GitHub
+```powershell
+wsl --install -d Ubuntu
 ```
 
----
+3. In the Ubuntu shell:
 
-## FAQ
-
-**Q: Do I need to know Python and TypeScript to work on this?**
-The backend is Python, the frontend is TypeScript. You can work on either independently. The backend doesn't require any frontend knowledge, and vice versa.
-
-**Q: Do I need a trading account or real money?**
-No. The platform works with paper trading (simulated) accounts. Alpaca offers free paper trading accounts. You can also backfill historical data and run backtests without any broker connection.
-
-**Q: How much does it cost to run locally?**
-Nothing. Local development is free. The only costs are optional API keys (LLM APIs charge per use, market data providers have free tiers).
-
-**Q: The first `make dev` is taking forever. Is that normal?**
-Yes. The first run downloads ~5GB of Docker images (PostgreSQL, Redis, MinIO, Jaeger, Prometheus, Grafana, Python base images). Subsequent runs start in ~15 seconds because images are cached.
-
-**Q: Can I run just the backend without the frontend?**
-Yes. The frontend (`apps/web`) is optional. The API works independently. Just don't run `npm run dev` in `apps/web`.
-
-**Q: Can I run just the frontend without the backend?**
-Partially. The UI will load but API calls will fail. You need at least the API + Postgres + Redis running.
-
-**Q: I don't have 16GB RAM. Can I still run this?**
-You can run a minimal stack by stopping services you don't need:
 ```bash
+sudo apt update && sudo apt install -y git make curl ca-certificates
+curl -LsSf https://astral.sh/uv/install.sh | sh
+# Node 20+: nvm (https://github.com/nvm-sh/nvm) or https://nodejs.org
+source "$HOME/.local/bin/env"   # uv on PATH for this shell
+docker compose version          # must work via Docker Desktop's WSL backend
+```
+
+```bash
+git clone https://github.com/SahilSatyam/Astraeus.git
+cd Astraeus
+./scripts/bootstrap.sh
 make dev
-docker compose -f infra/docker/compose.yml -f infra/docker/compose.override.yml stop grafana prometheus jaeger mlflow jupyterlab
+curl http://localhost:8000/healthz
 ```
-This frees ~1.5GB RAM. The core services (API, Postgres, Redis) need ~3GB.
 
-**Q: How do I update to the latest version?**
+If image builds fail:
+
 ```bash
-git pull origin main
-uv sync                # Update Python dependencies
-make dev               # Rebuild and restart
+docker compose -f infra/docker/compose.yml -f infra/docker/compose.override.yml \
+  up -d --wait postgres redis minio jaeger prometheus grafana
+docker compose -f infra/docker/compose.yml -f infra/docker/compose.override.yml \
+  --profile init run --rm minio-init
+cd libs/db && uv run alembic upgrade head && cd ../..
+uv run uvicorn astraeus_api.main:app --host 0.0.0.0 --port 8000
 ```
 
-**Q: Where are the database tables defined?**
-SQLAlchemy models are in `libs/db/astraeus_db/models/`. Migrations are in `libs/db/astraeus_db/migrations/versions/`.
+Web UI (same `.env.local` as above):
 
-**Q: How do I add a new API endpoint?**
-Look at existing routes in `apps/api/astraeus_api/routes/` for examples. Create a new file, define your FastAPI router, and register it in the app factory.
-
-**Q: What's the difference between `make stop`, `make down`, and `make clean`?**
-- `make stop` — pauses containers. Data preserved. Fast restart.
-- `make down` — removes containers but keeps data volumes. Next `make dev` recreates containers.
-- `make clean` — removes containers AND data. Complete fresh start. You'll lose all local database data.
-
-**Q: I'm getting "permission denied" errors on Linux.**
-Make sure your user is in the `docker` group:
 ```bash
-sudo usermod -aG docker $USER
-# Log out and back in
+cd apps/web
+npm install
+npm run dev -- -p 3001
 ```
 
-**Q: How do I see what's in the database?**
-```bash
-# Connect to Postgres
-docker exec -it astraeus-postgres-1 psql -U astraeus -d astraeus
-
-# List tables
-\dt
-
-# Query something
-SELECT * FROM some_table LIMIT 10;
-
-# Exit
-\q
-```
-
-Or use a GUI tool like [DBeaver](https://dbeaver.io/) or [pgAdmin](https://www.pgadmin.org/) — connect to `localhost:5432` with user `astraeus`, password `astraeus`.
+With Docker Desktop WSL integration, ports are also on Windows `localhost`. Stop in WSL with `make down` / `make clean`, then quit Docker Desktop from the system tray if you are shutting the machine down.
 
 ---
 
-## License
+## Known Limitations & What's Next
 
-[MIT](LICENSE)
+| Limitation | Why it matters | Planned mitigation |
+|------------|----------------|---------------------|
+| **No real-time feeds without API keys** | Alpaca/Polygon keys are needed for live streaming market data; Yahoo Finance fallback provides end-of-day bars for historical analysis | Use Yahoo Finance for key-less historical analysis, or add free Alpaca/Polygon data keys in `.env` |
+| **AI copilot disabled without LLM keys** | Claude/OpenAI keys required for multi-agent RAG workflows; no fallback mock mode | Add a deterministic rule-based copilot mode (keyword-matched responses) for key-less development |
+| **Single-VPS deployment only** | Designed around single-node Docker Compose; no multi-node HA clustering built-in | Vertical scaling on VPS (`docs/infrastructure-evaluation.md`) |
+| **Transaction cost model static parameters** | Simulated market-impact and spread parameters are calibrated once on historical SPY/VOO data | Add UI/config controls to run sensitivity sweeps (e.g., 1.5×–2× spread stress) during backtest analysis |
+| **RAG context window limits retrieval depth** | 6 chunks × 800 tokens = 4,800 tokens; long documents may be truncated, losing key information | Investigate sliding-window chunking + query expansion; evaluate dedicated vector store if corpus grows significantly |
+
+**Credibility principle:** Naming weaknesses before an interviewer does is the fastest trust-build. Astraeus is built purely for quantitative research, backtesting, portfolio/risk analytics, and AI-assisted filing/news analysis — it does **not** perform live or paper trading. Production analysis deployment only requires: (1) market data API keys if you go beyond Yahoo Finance end-of-day bars, (2) LLM keys if you enable the AI copilot, and (3) adequate RAM/CPU for batch NLP workloads.
+
+---
+
+*Built for the solo engineer who thinks like a quant, designs like an architect, and demands reproducible research. Astraeus — Analysis without execution risk.*

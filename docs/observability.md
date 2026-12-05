@@ -13,7 +13,6 @@ Astraeus implements the three pillars of observability:
 flowchart TD
     subgraph "Application Services"
         API[API Service]
-        OMS[OMS Service]
         Workers[Workers]
     end
 
@@ -133,7 +132,7 @@ configure_tracing(
 
 | Attribute | Value |
 |-----------|-------|
-| `service.name` | api / workers / oms |
+| `service.name` | api / workers |
 | `service.version` | 0.1.0 |
 | `deployment.environment` | local / ci / staging / prod |
 

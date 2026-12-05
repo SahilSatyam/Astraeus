@@ -1,4 +1,4 @@
-/* Finance color tokens — semantic colors for trading UIs.
+/* Finance color tokens — semantic colors for quantitative research & analytics UIs.
  * Green/red for deltas, neutral monospace for absolutes.
  * Regime pills get distinct hues. Color-blind mode uses Cividis palette.
  */
@@ -34,10 +34,6 @@
   --color-status-warning: #d29922;
   --color-status-error: #f85149;
   --color-status-info: #58a6ff;
-
-  /* Kill switch */
-  --color-kill-armed: #f85149;
-  --color-kill-disarmed: #3fb950;
 
   /* Sides */
   --color-side-long: #3fb950;

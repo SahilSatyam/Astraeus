@@ -28,15 +28,6 @@ const NAV_ITEMS: NavItem[] = [
 
   // Recommendations
   { label: 'Approve', href: '/recommendations/approve', icon: '✅', group: 'Recommendations' },
-
-  // Trading
-  { label: 'Orders', href: '/trading/orders', icon: '📋', group: 'Trading' },
-  { label: 'Positions', href: '/trading/positions', icon: '📊', group: 'Trading' },
-  { label: 'PnL', href: '/trading/pnl', icon: '💰', group: 'Trading' },
-
-  // Operator
-  { label: 'Kill Switch', href: '/operator/kill-switch', icon: '🛑', group: 'Operator' },
-  { label: 'Reconciliation', href: '/operator/recon', icon: '🔄', group: 'Operator' },
 ];
 
 export function Sidebar() {
@@ -51,7 +42,7 @@ export function Sidebar() {
         <h1 className="text-sm font-bold text-[var(--color-text-primary)] tracking-tight">
           ASTRAEUS
         </h1>
-        <p className="text-[10px] text-[var(--color-text-muted)]">Operator Terminal</p>
+        <p className="text-[10px] text-[var(--color-text-muted)]">Research Terminal</p>
       </div>
 
       {/* Navigation */}

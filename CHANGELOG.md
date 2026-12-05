@@ -20,6 +20,7 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 - DR verification script for backtest reproducibility
 
 ### Changed
+- **Scope pivot (2026-12-05):** Narrowed Astraeus strictly to quantitative market research and portfolio analysis; deprecated live/paper trading, OMS, broker adapters (`apps/oms`, `apps/recon_worker`, `libs/brokers`, `libs/trading`, `libs/risk`), and execution workflows
 - Upgraded Docker CI to build all service images
 - Enhanced API deps with auth integration
 - OMS routes now require authenticated principal with trading permission

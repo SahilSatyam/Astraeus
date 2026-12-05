@@ -12,24 +12,21 @@ describe('useRbac', () => {
     const { result } = renderHook(() => useRbac());
     const { permissions } = result.current;
 
-    expect(permissions.canTrade).toBe(true);
     expect(permissions.canApproveRecommendations).toBe(true);
-    expect(permissions.canArmKillSwitch).toBe(true);
     expect(permissions.canRunAgents).toBe(true);
-    expect(permissions.canViewPositions).toBe(true);
-    expect(permissions.canViewPnl).toBe(true);
+    expect(permissions.canViewAnalytics).toBe(true);
     expect(permissions.canManageStrategies).toBe(true);
   });
 });
 
 describe('useHasPermission', () => {
-  it('returns true for operator trading permission', () => {
-    const { result } = renderHook(() => useHasPermission('canTrade'));
+  it('returns true for operator strategy permission', () => {
+    const { result } = renderHook(() => useHasPermission('canManageStrategies'));
     expect(result.current).toBe(true);
   });
 
-  it('returns true for kill switch permission', () => {
-    const { result } = renderHook(() => useHasPermission('canArmKillSwitch'));
+  it('returns true for agent execution permission', () => {
+    const { result } = renderHook(() => useHasPermission('canRunAgents'));
     expect(result.current).toBe(true);
   });
 });

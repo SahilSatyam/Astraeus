@@ -9,7 +9,6 @@ from astraeus_auth.config import AuthSettings
 from astraeus_auth.dependencies import (
     get_current_user,
     require_role,
-    require_trading_permission,
 )
 from astraeus_auth.models import Principal, Role
 from astraeus_auth.tokens import create_service_token, decode_token
@@ -22,5 +21,4 @@ __all__ = [
     "decode_token",
     "get_current_user",
     "require_role",
-    "require_trading_permission",
 ]

@@ -4,24 +4,23 @@
 
 ### What the System Does
 
-Astraeus is an AI-powered quantitative trading and research platform that:
-- Ingests real-time and historical market data from multiple sources
+Astraeus is an AI-powered quantitative market research and portfolio analysis platform (analysis-only — no order execution or live trading) that:
+- Ingests historical and streaming market data from multiple sources
+- Builds point-in-time (PIT) features free of lookahead bias
 - Runs NLP pipelines on alternative data (Reddit, RSS, SEC filings)
-- Constructs optimized portfolios with risk management
-- Executes trades via broker APIs with pre-trade risk checks
-- Provides an AI copilot for trade research and analysis
-- Reconciles positions against broker state every 5 seconds
+- Backtests strategies and constructs optimized portfolios with risk analytics (VaR, CVaR, attribution)
+- Provides an AI research copilot for filing/news analysis and thesis generation
 
 ### Why It Exists
 
-To provide institutional-grade quantitative trading infrastructure to a solo engineer or small team at minimal cost (~$30/month), eliminating the need for expensive Bloomberg terminals, dedicated quant infrastructure teams, or enterprise trading platforms.
+To provide institutional-grade quantitative research and portfolio analysis infrastructure to a solo engineer or small team at minimal cost (~$30–87/month), eliminating the need for expensive terminals or fragmented research scripts.
 
 ### Business Value
 
-- **Cost efficiency:** Runs on a single $18/month VPS
-- **Full-stack:** Replaces 5-10 separate tools/services
+- **Cost efficiency:** Runs on a single $18–35/month VPS
+- **Full-stack:** Replaces 5-10 separate research tools/scripts
 - **AI-native:** LLM-powered research assistant built in
-- **Risk-managed:** Multiple layers of protection against trading errors
+- **Leak-free research:** Bitemporal PIT features and realistic fill/cost simulation
 - **Observable:** Full audit trail, traces, and metrics
 
 ---
@@ -111,19 +110,12 @@ flowchart TD
         F --> H[Embeddings + Sentiment]
     end
 
-    subgraph "Decision (daily or on-demand)"
+    subgraph "Decision & Reporting (daily or on-demand)"
         G --> I[Regime Detection]
         I --> J[Signal Generation]
         J --> K[Portfolio Optimization]
-        K --> L[Risk Check]
-    end
-
-    subgraph "Execution (real-time)"
-        L --> M[Order Submission]
-        M --> N[Broker API]
-        N --> O[Fill Events]
-        O --> P[Position Update]
-        P --> Q[Reconciliation]
+        K --> L[Risk Analytics & Attribution]
+        L --> M[Research UI & Reports]
     end
 
     subgraph "Retention"
@@ -171,25 +163,7 @@ flowchart TD
 - `infra/docker/postgres/init.sql` — Database initialization
 - `libs/config/astraeus_config/base.py` — DatabaseSettings
 
-### Session 3: Trading Infrastructure
-
-**Duration:** 60 minutes
-
-**Topics:**
-1. Event-sourced order state machine
-2. Pre-trade risk gateway (4 rules)
-3. Circuit breaker pattern
-4. Kill switch mechanism
-5. Reconciliation loop (5-second cycle)
-6. Broker adapter abstraction
-
-**Key Files:**
-- `libs/trading/astraeus_trading/` — State machine, events, journal
-- `libs/risk/astraeus_risk/` — Risk gateway, circuit breaker
-- `libs/brokers/astraeus_brokers/` — Broker adapters
-- `apps/oms/astraeus_oms/` — OMS service
-
-### Session 4: AI/ML Pipeline
+### Session 3: AI/ML Pipeline
 
 **Duration:** 45 minutes
 
@@ -207,7 +181,7 @@ flowchart TD
 - `libs/agent_runtime/astraeus_agent_runtime/` — Agent framework
 - `apps/api/astraeus_api/routes/agents.py` — Agent API
 
-### Session 5: Infrastructure & Deployment
+### Session 4: Infrastructure & Deployment
 
 **Duration:** 30 minutes
 
@@ -225,7 +199,7 @@ flowchart TD
 - `.github/workflows/deploy.yml` — CD pipeline
 - `infra/docker/caddy/Caddyfile` — Routing
 
-### Session 6: Security
+### Session 5: Security
 
 **Duration:** 30 minutes
 
@@ -235,7 +209,6 @@ flowchart TD
 3. Rate limiting (Redis sliding window)
 4. Supply chain hardening (SHA-pinned actions)
 5. Secret validation (fail-fast on defaults)
-6. Import isolation (LLM ↔ Broker boundary)
 
 ---
 
@@ -251,17 +224,6 @@ flowchart TD
 
 3. **Q:** Why is the outbox pattern used instead of direct event publishing?
    **A:** Atomicity. The outbox ensures that data writes and event publications are in the same transaction. If the service crashes after writing data but before publishing, the relay picks it up. This guarantees at-least-once delivery without distributed transactions.
-
-### Trading
-
-4. **Q:** What happens if the kill switch is armed while orders are in-flight?
-   **A:** In-flight orders continue their lifecycle (fills still process). Only new order submissions are blocked. The kill switch is a gate on the entry point, not a cancel-all mechanism.
-
-5. **Q:** How does the reconciliation worker handle a position mismatch?
-   **A:** It records the diff in `reconciliation_diff` with local and broker representations. It does NOT auto-correct. Resolution is manual or via a separate process that determines which side is authoritative.
-
-6. **Q:** Why is the trade journal append-only at the database level?
-   **A:** Audit compliance. By revoking UPDATE/DELETE at the PostgreSQL level, no application code (even buggy code) can alter the historical record. This provides a tamper-evident audit trail.
 
 ### Data
 
@@ -287,7 +249,7 @@ flowchart TD
 
 | Area | Debt | Impact | Priority |
 |------|------|--------|----------|
-| OMS | Synchronous workflow execution (should be task queue) | Blocks API thread during AI runs | Medium |
+| Agent Runtime | Synchronous workflow execution (should be task queue) | Blocks API thread during AI runs | Medium |
 | Auth | Single shared JWT secret (not OIDC) | Can't revoke individual tokens | Low (single-user) |
 | Streaming | Single worker instance (no sharding) | Can't scale beyond one WS connection | Low |
 | Frontend | API client not auto-generated in CI | Manual sync needed | Low |
@@ -311,14 +273,11 @@ flowchart TD
 ### Reliability Concerns
 
 1. **Outbox relay single-writer** — If workers crash, events accumulate but don't publish until restart
-2. **Reconciliation gap** — 5-second window where local and broker state can diverge
-3. **No dead letter queue processing** — DLQ events are written but not automatically retried
+2. **No dead letter queue processing** — DLQ events are written but not automatically retried
 
 ### Future Improvements
 
-1. **Kubernetes migration** — Helm charts and Terraform are scaffolded (Phase 10)
+1. **Task queue** — Replace synchronous AI execution with Celery/ARQ
 2. **OIDC authentication** — Replace shared JWT with proper identity provider
-3. **Task queue** — Replace synchronous AI execution with Celery/ARQ
-4. **Blue-green deploys** — Zero-downtime deployments
-5. **Multi-region** — Read replicas for global access
-6. **OTel Collector** — Fan-out traces to multiple backends, tail-based sampling
+3. **Blue-green deploys** — Zero-downtime deployments
+4. **OTel Collector** — Fan-out traces to multiple backends, tail-based sampling

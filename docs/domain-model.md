@@ -2,21 +2,18 @@
 
 ## Core Business Entities
 
-Astraeus models the quantitative trading domain with the following bounded contexts:
+Astraeus models the quantitative research and portfolio analysis domain with the following bounded contexts:
 
 1. **Market Data** — Instruments, price bars, corporate actions
 2. **Feature Store** — Computed features with point-in-time semantics
-3. **Portfolio** — Target portfolios, weights, risk reports
-4. **Trading** — Orders, fills, positions, reconciliation
-5. **Intelligence** — Documents, embeddings, agent runs, recommendations
+3. **Portfolio** — Target portfolios, weights, risk reports, factor attribution
+4. **Intelligence** — Documents, embeddings, agent runs, analytical recommendations
 
 ## Domain Identifiers (Value Objects)
 
 ```python
 # From astraeus-domain
 Symbol = NewType("Symbol", str)  # e.g., "AAPL", "SPY"
-OrderId = NewType("OrderId", UUID)  # Unique order identifier
-AccountId = NewType("AccountId", str)  # Trading account
 StrategyId = NewType("StrategyId", str)  # Strategy identifier
 RunId = NewType("RunId", UUID)  # AI workflow run
 ```
@@ -37,10 +34,6 @@ erDiagram
     TARGET_PORTFOLIO ||--o| RISK_REPORT : has
     TARGET_PORTFOLIO ||--o| RISK_REJECTION : has
     TARGET_PORTFOLIO ||--o{ ATTRIBUTION_RUN : has
-
-    ORDER ||--o{ ORDER_EVENT : produces
-    ORDER ||--o{ FILL : has
-    ORDER }o--|| POSITION : updates
 
     RAW_DOCUMENT ||--o{ DOCUMENT_CHUNK : split_into
     DOCUMENT_CHUNK ||--o{ ENTITY_MENTION : contains
@@ -96,27 +89,6 @@ erDiagram
 - Versioning: same strategy+date can have multiple versions
 - Attribution methods: `factor_ff5_mom` or `brinson`
 
-### Trading Aggregate
-
-**Root:** `Order`
-
-| Entity | Description |
-|--------|-------------|
-| `Order` (order_t) | Order record with state machine |
-| `OrderEvent` | Append-only event log (event sourcing) |
-| `Fill` | Individual fill records |
-| `Position` | Current position snapshot per account/symbol |
-| `ReconciliationDiff` | Detected drift between local and broker |
-| `KillSwitchState` | Kill switch state per scope |
-| `TradeJournal` | Append-only audit log (UPDATE/DELETE revoked) |
-
-**Business Rules:**
-- Orders are idempotent on `client_order_id`
-- State transitions follow a strict state machine (see architecture-overview.md)
-- Kill switch prevents all order submission when armed
-- Trade journal is append-only (enforced at DB level)
-- Reconciliation runs every 5 seconds
-
 ### Intelligence Aggregate
 
 **Root:** `AgentRun`
@@ -168,13 +140,6 @@ erDiagram
 | `SentimentFeatureEvent` | NLP pipeline | Feature store |
 
 ## Enumerations
-
-### OrderState
-```
-pending_new → submitted → partially_filled → filled
-                       → pending_cancel → cancelled
-           → rejected
-```
 
 ### Environment
 ```

@@ -2,19 +2,18 @@
 
 ## Welcome to Astraeus
 
-Astraeus is an AI-powered quantitative trading platform. This guide will get you productive in your first week.
+Astraeus is an AI-powered quantitative market research and portfolio analysis platform (analysis-only — no order execution or live trading). This guide will get you productive in your first week.
 
 ## System Overview (5-minute version)
 
-**What it does:** Ingests market data, runs NLP on alternative data, optimizes portfolios, manages orders, and provides an AI research copilot.
+**What it does:** Ingests market data, runs NLP on alternative data, builds point-in-time features, backtests strategies, optimizes/analyzes portfolios, and provides an AI research copilot.
 
-**How it's built:** Python 3.12 monorepo (22 libraries + 5 apps) with a Next.js frontend. Runs on Docker Compose locally and on a single VPS in production.
+**How it's built:** Python 3.14 monorepo (19 libraries + 3 apps) with a Next.js frontend. Runs on Docker Compose locally and on a single VPS in production.
 
 **Key architectural choices:**
-- Event-sourced order management
 - Outbox pattern for reliable event publishing
 - Point-in-time correctness for all financial data
-- Defense-in-depth (rate limiting → auth → risk checks → kill switch)
+- Defense-in-depth (rate limiting → auth → RBAC → prompt-injection guardrails)
 
 ---
 
@@ -61,11 +60,9 @@ curl http://localhost:8000/healthz  # Verify
 Astraeus/
 ├── apps/           # Deployable services
 │   ├── api/        # FastAPI main service
-│   ├── oms/        # Order Management System
 │   ├── workers/    # Background workers
-│   ├── recon_worker/ # Reconciliation loop
 │   └── web/        # Next.js frontend
-├── libs/           # 22 shared Python libraries
+├── libs/           # 19 shared Python libraries
 ├── infra/docker/   # Docker Compose files
 ├── scripts/        # Utility scripts
 ├── docs/           # Documentation (you are here)
@@ -165,7 +162,7 @@ make test-int     # Integration tests (needs running stack)
 - **Formatter:** ruff format (line length 100)
 - **Linter:** ruff check (extensive rule set, see pyproject.toml)
 - **Type checker:** mypy strict mode
-- **Target:** Python 3.12
+- **Target:** Python 3.14
 - **Style:** Use `from __future__ import annotations` in all files
 
 ### TypeScript
@@ -192,19 +189,17 @@ Follow conventional commits or descriptive messages. Pre-commit hooks enforce:
 ```mermaid
 flowchart LR
     Client --> Caddy --> API
-    Caddy --> OMS
     Caddy --> Web
     API --> DB[(PostgreSQL)]
     API --> Redis[(Redis)]
     API --> MinIO[(MinIO)]
-    OMS --> DB
     Workers --> DB
     Workers --> Redis
 ```
 
 **Data flows left-to-right:**
-- Market data sources → Workers → PostgreSQL → Feature Store → Portfolio Optimizer → OMS → Broker
-- Documents → NLP Pipeline → Embeddings → RAG → AI Copilot
+- Market data sources → Workers → PostgreSQL → Feature Store → Strategy Backtester → Portfolio & Risk Analytics → Research UI
+- Documents → NLP Pipeline → Embeddings → RAG → AI Research Copilot
 
 ---
 

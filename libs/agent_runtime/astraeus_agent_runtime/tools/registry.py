@@ -94,10 +94,6 @@ AGENT_TOOL_ALLOWLISTS: dict[str, set[str]] = {
         "get_factor_attribution",
         "get_optimizer_suggestion",
     },
-    "execution": {
-        "get_liquidity_metrics",
-        "get_volatility_estimate",
-    },
     "compliance": {
         "lookup_restricted_list",
         "lookup_policy_rule",
