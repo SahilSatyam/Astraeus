@@ -16,7 +16,7 @@ interface CommandItem {
 
 /**
  * Command palette (⌘K / Ctrl+K).
- * Covers routine research & analysis actions: navigation and pipeline replay.
+ * Covers navigation across surviving analytical routes.
  */
 export function CommandPalette() {
   const router = useRouter();
@@ -44,16 +44,11 @@ export function CommandPalette() {
   );
 
   const commands: CommandItem[] = [
-    // Navigation
-    { id: 'nav-portfolio', label: 'Go to Portfolio', shortcut: 'g p', action: () => navigate('/portfolio/holdings'), group: 'Navigation' },
-    { id: 'nav-recommendations', label: 'Go to Recommendations', shortcut: 'g r', action: () => navigate('/recommendations/approve'), group: 'Navigation' },
-    { id: 'nav-copilot', label: 'Go to AI Copilot', shortcut: 'g c', action: () => navigate('/research/copilot'), group: 'Navigation' },
-    { id: 'nav-data-health', label: 'Go to Data Health', shortcut: 'g d', action: () => navigate('/research/data-health'), group: 'Navigation' },
-    { id: 'nav-backtests', label: 'Go to Backtests', shortcut: 'g b', action: () => navigate('/quant/backtests'), group: 'Navigation' },
-
-    // Actions
-    { id: 'action-replay', label: 'Trigger Pipeline Replay', action: () => navigate('/recommendations/approve'), group: 'Actions' },
+    { id: 'nav-home', label: 'Go to Overview', shortcut: 'g h', action: () => navigate('/'), group: 'Navigation' },
+    { id: 'nav-data-health', label: 'Go to Data Health', shortcut: 'g d', action: () => navigate('/data-health'), group: 'Navigation' },
   ];
+
+  const groups = [...new Set(commands.map((c) => c.group))];
 
   if (!commandPaletteOpen) return null;
 
@@ -80,7 +75,7 @@ export function CommandPalette() {
             No results found.
           </Command.Empty>
 
-          {['Navigation', 'Actions'].map((group) => (
+          {groups.map((group) => (
             <Command.Group
               key={group}
               heading={group}

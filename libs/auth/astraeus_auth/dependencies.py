@@ -32,6 +32,23 @@ def _get_auth_settings(request: Request) -> AuthSettings:
     return settings
 
 
+def _is_public_path(path: str, public_paths: list[str]) -> bool:
+    """Return True if ``path`` matches an entry in ``public_paths`` on a slash boundary."""
+    for public_path in public_paths:
+        if public_path == "/":
+            if path == "/":
+                return True
+            continue
+        normalized = public_path.rstrip("/")
+        if not normalized:
+            if path == "/":
+                return True
+            continue
+        if path == normalized or path.startswith(f"{normalized}/"):
+            return True
+    return False
+
+
 async def get_current_user(
     request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
@@ -47,10 +64,10 @@ async def get_current_user(
 
     Behavior:
     - If auth is disabled (dev mode): returns a dev principal
-    - If the path is public (health, metrics): returns a dev principal
+    - If the path is public (health, metrics): returns an anonymous viewer principal
+    - If a Bearer token is provided: validates it and returns the Principal (401 if invalid)
+    - If no token is provided and read_only_demo is enabled for GET/HEAD: returns demo viewer
     - If no token is provided: returns 401
-    - If token is invalid: returns 401
-    - On success: returns the authenticated Principal
     """
     auth_settings = _get_auth_settings(request)
 
@@ -58,14 +75,19 @@ async def get_current_user(
     if not auth_settings.enabled:
         return Principal.from_role(subject="dev", role=Role.OPERATOR)
 
-    # Check if path is public
+    # Check if path is public (slash-boundary match)
     path = request.url.path
-    for public_path in auth_settings.public_paths:
-        if path.startswith(public_path):
-            return Principal.from_role(subject="anonymous", role=Role.VIEWER)
+    if _is_public_path(path, auth_settings.public_paths):
+        return Principal.from_role(subject="anonymous", role=Role.VIEWER)
 
-    # Require token
+    # Validate supplied token first (even in read-only demo mode)
     if credentials is None:
+        if (
+            not request.headers.get("authorization")
+            and auth_settings.read_only_demo
+            and request.method.upper() in {"GET", "HEAD"}
+        ):
+            return Principal.from_role(subject="demo", role=Role.VIEWER)
         logger.warning("auth.missing_token", path=path, method=request.method)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

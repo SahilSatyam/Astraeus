@@ -1,117 +1,249 @@
+import { SignJWT } from 'jose';
 import { getToken } from 'next-auth/jwt';
 import { NextRequest, NextResponse } from 'next/server';
 
-const API_BASE = process.env.API_URL || 'http://localhost:8000';
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const HEALTH_PATHS = new Set([
+  '/health',
+  '/healthz',
+  '/readyz',
+  '/version',
+  '/metrics',
+  '/health/live',
+  '/health/ready',
+]);
+const PROXY_JWT_TTL_SECONDS = 300;
+const NULL_BODY_STATUSES = new Set([204, 205, 304]);
+
+type RouteContext = { params: Promise<{ path: string[] }> };
+
+function isReadOnlyDemo(): boolean {
+  const raw = (process.env.ASTRAEUS_READ_ONLY_DEMO ?? '').trim().toLowerCase();
+  return raw === 'true' || raw === '1' || raw === 'yes' || raw === 'on';
+}
+
+function problemResponse(
+  status: number,
+  title: string,
+  detail: string,
+  code: string,
+  instance: string,
+): NextResponse {
+  return new NextResponse(
+    JSON.stringify({
+      type: `https://astraeus.dev/errors/${code}`,
+      title,
+      status,
+      detail,
+      code,
+      instance,
+    }),
+    {
+      status,
+      headers: { 'content-type': 'application/problem+json' },
+    },
+  );
+}
 
 /**
- * BFF proxy — forwards authenticated requests to the backend API.
- *
- * Security:
- * - Validates the user's session before proxying
- * - Attaches the JWT token to backend requests
- * - Never exposes backend directly to the browser
+ * BFF proxy — validates sessions, enforces READ_ONLY_DEMO, and forwards
+ * requests to FastAPI with short-lived HS256 JWTs.
  */
-export async function GET(
-  request: NextRequest,
-  { params }: { params: Promise<{ path: string[] }> },
-) {
+export async function GET(request: NextRequest, { params }: RouteContext) {
   const { path } = await params;
   return proxyRequest(request, path);
 }
 
-export async function POST(
-  request: NextRequest,
-  { params }: { params: Promise<{ path: string[] }> },
-) {
+export async function HEAD(request: NextRequest, { params }: RouteContext) {
   const { path } = await params;
   return proxyRequest(request, path);
 }
 
-export async function PUT(
-  request: NextRequest,
-  { params }: { params: Promise<{ path: string[] }> },
-) {
+export async function POST(request: NextRequest, { params }: RouteContext) {
   const { path } = await params;
   return proxyRequest(request, path);
 }
 
-export async function DELETE(
-  request: NextRequest,
-  { params }: { params: Promise<{ path: string[] }> },
-) {
+export async function PUT(request: NextRequest, { params }: RouteContext) {
   const { path } = await params;
   return proxyRequest(request, path);
+}
+
+export async function PATCH(request: NextRequest, { params }: RouteContext) {
+  const { path } = await params;
+  return proxyRequest(request, path);
+}
+
+export async function DELETE(request: NextRequest, { params }: RouteContext) {
+  const { path } = await params;
+  return proxyRequest(request, path);
+}
+
+async function signBackendJwt(claims: {
+  sub: string;
+  role: string;
+  name?: string;
+}): Promise<string> {
+  const signingSecret =
+    process.env.ASTRAEUS_AUTH_JWT_SECRET || process.env.NEXTAUTH_SECRET;
+  if (!signingSecret) {
+    throw new Error('JWT signing secret is not configured');
+  }
+
+  const issuer = process.env.ASTRAEUS_AUTH_JWT_ISSUER || 'astraeus';
+  const audience = process.env.ASTRAEUS_AUTH_JWT_AUDIENCE || 'astraeus-api';
+  const now = Math.floor(Date.now() / 1000);
+  const secretBytes = new TextEncoder().encode(signingSecret);
+
+  return new SignJWT({
+    sub: claims.sub,
+    role: claims.role,
+    ...(claims.name ? { name: claims.name } : {}),
+    type: 'access',
+  })
+    .setProtectedHeader({ alg: 'HS256' })
+    .setIssuer(issuer)
+    .setAudience(audience)
+    .setIssuedAt(now)
+    .setExpirationTime(now + PROXY_JWT_TTL_SECONDS)
+    .sign(secretBytes);
 }
 
 async function proxyRequest(request: NextRequest, pathSegments: string[]) {
-  // Validate session — reject unauthenticated requests
+  if (
+    pathSegments.length === 0 ||
+    pathSegments.some((segment) => segment === '.' || segment === '..')
+  ) {
+    return problemResponse(
+      400,
+      'Bad Request',
+      'Invalid proxy target path.',
+      'astraeus.bff.invalid_path',
+      request.nextUrl.pathname,
+    );
+  }
+
+  const method = request.method.toUpperCase();
+  const targetPath = '/' + pathSegments.map(encodeURIComponent).join('/');
+  const readOnlyDemo = isReadOnlyDemo();
+
+  if (
+    readOnlyDemo &&
+    MUTATING_METHODS.has(method) &&
+    !HEALTH_PATHS.has(targetPath)
+  ) {
+    return problemResponse(
+      403,
+      'Forbidden',
+      'Mutations are disabled in read-only demo mode.',
+      'astraeus.api.read_only_demo',
+      targetPath,
+    );
+  }
+
   const token = await getToken({
     req: request,
     secret: process.env.NEXTAUTH_SECRET,
   });
 
-  if (!token) {
+  const isAnonDemoRead =
+    !token && readOnlyDemo && (method === 'GET' || method === 'HEAD');
+
+  if (!token && !isAnonDemoRead) {
     return NextResponse.json(
       { error: 'Unauthorized', detail: 'Valid session required' },
       { status: 401 },
     );
   }
 
-  const targetPath = '/' + pathSegments.join('/');
-  const url = `${API_BASE}${targetPath}${request.nextUrl.search}`;
+  const headers: Record<string, string> = {
+    'X-Request-Source': 'web-bff',
+  };
 
-  try {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      // Attach the raw JWT for backend validation
-      // The backend validates this token using the shared NEXTAUTH_SECRET
-      'Authorization': `Bearer ${token.jti || encodeJwt(token)}`,
-      // Pass identity context for audit logging
-      'X-User-Subject': token.sub || (token.name as string) || 'unknown',
-      'X-User-Role': (token.role as string) || 'operator',
-      'X-Request-Source': 'web-bff',
-    };
+  const incomingRequestId = request.headers.get('x-request-id');
+  if (incomingRequestId) {
+    headers['X-Request-Id'] = incomingRequestId;
+  }
 
-    const fetchOptions: RequestInit = {
-      method: request.method,
-      headers,
-    };
+  const acceptHeader = request.headers.get('accept');
+  if (acceptHeader) {
+    headers['Accept'] = acceptHeader;
+  }
 
-    if (request.method !== 'GET' && request.method !== 'HEAD') {
-      fetchOptions.body = await request.text();
+  if (token) {
+    const sub =
+      (typeof token.sub === 'string' && token.sub) ||
+      (typeof token.name === 'string' && token.name) ||
+      'unknown';
+    const role =
+      (typeof token.role === 'string' && token.role) || 'operator';
+    const name = typeof token.name === 'string' ? token.name : undefined;
+
+    let signedJwt: string;
+    try {
+      signedJwt = await signBackendJwt({ sub, role, name });
+    } catch (error) {
+      return NextResponse.json(
+        { error: 'Configuration error', detail: String(error) },
+        { status: 500 },
+      );
     }
 
-    const response = await fetch(url, fetchOptions);
-    const data = await response.json();
+    headers['Authorization'] = `Bearer ${signedJwt}`;
+    headers['X-User-Subject'] = sub;
+    headers['X-User-Role'] = role;
+  }
 
-    return NextResponse.json(data, { status: response.status });
+  const apiBase = (process.env.API_URL || 'http://localhost:8000').replace(
+    /\/+$/,
+    '',
+  );
+  const url = `${apiBase}${targetPath}${request.nextUrl.search}`;
+
+  const fetchOptions: RequestInit = {
+    method,
+    headers,
+  };
+
+  if (method !== 'GET' && method !== 'HEAD') {
+    headers['Content-Type'] =
+      request.headers.get('content-type') || 'application/json';
+    const bodyText = await request.text();
+    if (bodyText.length > 0) {
+      fetchOptions.body = bodyText;
+    }
+  }
+
+  try {
+    const response = await fetch(url, fetchOptions);
+    const responseHeaders = new Headers();
+
+    const upstreamContentType = response.headers.get('content-type');
+    if (upstreamContentType) {
+      responseHeaders.set('content-type', upstreamContentType);
+    }
+
+    const upstreamRequestId = response.headers.get('x-request-id');
+    if (upstreamRequestId) {
+      responseHeaders.set('x-request-id', upstreamRequestId);
+    }
+
+    if (method === 'HEAD' || NULL_BODY_STATUSES.has(response.status)) {
+      return new NextResponse(null, {
+        status: response.status,
+        headers: responseHeaders,
+      });
+    }
+
+    const bodyBuffer = await response.arrayBuffer();
+    return new NextResponse(bodyBuffer, {
+      status: response.status,
+      headers: responseHeaders,
+    });
   } catch (error) {
     return NextResponse.json(
       { error: 'Backend unavailable', detail: String(error) },
       { status: 502 },
     );
   }
-}
-
-/**
- * Encode the NextAuth token as a JWT for the backend.
- * The backend shares the same NEXTAUTH_SECRET and can validate this.
- */
-function encodeJwt(token: Record<string, unknown>): string {
-  // In production, use jose to sign a proper JWT.
-  // For now, the raw NextAuth JWT (from the cookie) is forwarded.
-  // The getToken() call already decoded it; we need the raw cookie value.
-  // This is handled by NextAuth's built-in JWT — the backend validates
-  // using the same secret.
-  //
-  // Fallback: pass the token claims as a base64-encoded payload.
-  // The backend's decode_token will validate the signature.
-  const payload = {
-    sub: token.sub || token.name,
-    role: token.role || 'operator',
-    iat: token.iat,
-    exp: token.exp,
-    name: token.name,
-  };
-  return Buffer.from(JSON.stringify(payload)).toString('base64');
 }

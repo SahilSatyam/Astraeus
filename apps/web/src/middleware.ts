@@ -1,59 +1,77 @@
 /**
- * Next.js middleware — enforces authentication on all protected routes.
+ * Next.js middleware — enforces authentication on protected UI routes.
  *
- * Unauthenticated requests to protected routes are redirected to /login.
- * Public routes (login, health, static assets) are allowed through.
+ * - /api/proxy/* is exempted on a slash boundary so the BFF route handler
+ *   enforces 401/403 directly without redirecting API calls to /login.
+ * - When ASTRAEUS_READ_ONLY_DEMO=true, unauthenticated GET/HEAD page reads
+ *   are permitted to pass through.
  */
 
 import { getToken } from 'next-auth/jwt';
 import { NextRequest, NextResponse } from 'next/server';
 
-// Routes that don't require authentication
 const PUBLIC_PATHS = [
   '/login',
-  '/api/auth',  // NextAuth endpoints
+  '/api/auth',
   '/api/health',
-  '/_next',     // Next.js internals
+  '/api/proxy',
+  '/_next',
   '/favicon.ico',
 ];
+
+function isPublicPath(pathname: string): boolean {
+  return PUBLIC_PATHS.some(
+    (publicPath) =>
+      pathname === publicPath || pathname.startsWith(`${publicPath}/`),
+  );
+}
+
+function isReadOnlyDemo(): boolean {
+  const raw = (process.env.ASTRAEUS_READ_ONLY_DEMO ?? '').trim().toLowerCase();
+  return raw === 'true' || raw === '1' || raw === 'yes' || raw === 'on';
+}
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // Allow public paths
-  if (PUBLIC_PATHS.some((path) => pathname.startsWith(path))) {
+  if (isPublicPath(pathname)) {
     return NextResponse.next();
   }
 
-  // Allow static files
+  // Allow static files outside /api/
   if (pathname.includes('.') && !pathname.startsWith('/api/')) {
     return NextResponse.next();
   }
 
-  // Check for valid session token
   const token = await getToken({
     req: request,
     secret: process.env.NEXTAUTH_SECRET,
   });
 
   if (!token) {
-    // Redirect to login with callback URL
+    const method = request.method.toUpperCase();
+    if (isReadOnlyDemo() && (method === 'GET' || method === 'HEAD')) {
+      const response = NextResponse.next();
+      response.headers.set('x-user-subject', 'demo');
+      response.headers.set('x-user-role', 'viewer');
+      return response;
+    }
+
     const loginUrl = new URL('/login', request.url);
     loginUrl.searchParams.set('callbackUrl', pathname);
     return NextResponse.redirect(loginUrl);
   }
 
-  // Attach user info to headers for downstream use
   const response = NextResponse.next();
-  response.headers.set('x-user-subject', token.sub || token.name as string || 'unknown');
+  response.headers.set(
+    'x-user-subject',
+    token.sub || (token.name as string) || 'unknown',
+  );
   response.headers.set('x-user-role', (token.role as string) || 'operator');
 
   return response;
 }
 
 export const config = {
-  // Match all routes except static files and Next.js internals
-  matcher: [
-    '/((?!_next/static|_next/image|favicon.ico).*)',
-  ],
+  matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'],
 };

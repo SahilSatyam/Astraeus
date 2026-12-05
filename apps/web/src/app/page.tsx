@@ -1,7 +1,7 @@
 import Link from 'next/link';
 
 /**
- * Home page — quick overview with links to key modules.
+ * Home page — quick overview with links to surviving analytical modules.
  */
 export default function HomePage() {
   return (
@@ -11,46 +11,16 @@ export default function HomePage() {
           Astraeus Research Terminal
         </h1>
         <p className="text-sm text-[var(--color-text-secondary)] mt-1">
-          Quantitative research and portfolio analysis — data, backtests, risk, and AI copilot.
+          Local-first quantitative research and portfolio risk workbench.
         </p>
       </div>
 
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         <QuickLink
-          href="/recommendations/approve"
-          title="Recommendations"
-          description="Review and approve today's pipeline output"
-          accent="var(--color-status-info)"
-        />
-        <QuickLink
-          href="/research/data-health"
+          href="/data-health"
           title="Data Health"
-          description="Market data ingestion runs, gaps, and lineage"
+          description="Market data ingestion runs, data gaps, and lineage"
           accent="var(--color-positive)"
-        />
-        <QuickLink
-          href="/quant/optimization"
-          title="Optimization"
-          description="Portfolio construction, constraints, and risk checks"
-          accent="var(--color-status-warning)"
-        />
-        <QuickLink
-          href="/portfolio/holdings"
-          title="Portfolio"
-          description="Holdings, exposures, and attribution"
-          accent="var(--color-regime-trending)"
-        />
-        <QuickLink
-          href="/research/copilot"
-          title="AI Copilot"
-          description="Research agent — trade theses, briefs"
-          accent="var(--color-regime-vol-spike)"
-        />
-        <QuickLink
-          href="/quant/backtests"
-          title="Backtests"
-          description="Strategy results and walk-forward analysis"
-          accent="var(--color-regime-mean-reversion)"
         />
       </div>
 
