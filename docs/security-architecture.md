@@ -74,16 +74,12 @@ graph TD
 
 | Permission | Viewer | Analyst | Operator | Service |
 |------------|:------:|:-------:|:--------:|:-------:|
-| `read:positions` | ✓ | ✓ | ✓ | ✓ |
-| `read:orders` | ✓ | ✓ | ✓ | ✓ |
 | `read:market_data` | ✓ | ✓ | ✓ | ✓ |
 | `read:features` | ✓ | ✓ | ✓ | ✓ |
-| `read:pnl` | | ✓ | ✓ | ✓ |
+| `read:analytics` | ✓ | ✓ | ✓ | ✓ |
 | `write:recommendations` | | ✓ | ✓ | ✓ |
 | `write:agents` | | ✓ | ✓ | ✓ |
 | `approve:recommendations` | | ✓ | ✓ | ✓ |
-| `write:orders` | | | ✓ | ✓ |
-| `write:kill_switch` | | | ✓ | ✓ |
 | `write:strategies` | | | ✓ | ✓ |
 | `admin:all` | | | ✓ | ✓ |
 
@@ -91,9 +87,9 @@ graph TD
 
 ```python
 # Route-level enforcement via FastAPI dependencies
-@router.post("/oms/orders")
-async def submit_order(
-    user: Annotated[Principal, Depends(require_trading_permission)],
+@router.post("/agents/runs")
+async def start_agent_run(
+    user: Annotated[Principal, Depends(require_analyst_or_above)],
 ): ...
 ```
 
@@ -124,8 +120,6 @@ flowchart TD
 | Route Prefix | Limit (rpm) | Rationale |
 |--------------|:-----------:|-----------|
 | Global default | 300 | General API protection |
-| `/oms/orders` | 60 | Prevent order floods |
-| `/killswitch` | 10 | Sensitive operation |
 | `/agents/runs` | 20 | Expensive AI workflows |
 | `/reco/replay` | 5 | Heavy pipeline replay |
 
@@ -150,7 +144,7 @@ flowchart TD
 
 - `.env.prod` on VPS (not in repository)
 - GitHub Secrets for CI/CD (VPS_HOST, VPS_USER, VPS_SSH_KEY)
-- No secrets in Docker images or Helm values
+- No secrets in Docker images
 
 ### Validation
 
@@ -185,7 +179,7 @@ Dependabot is configured to propose SHA bumps automatically.
 
 - **gitleaks-action** — Full repository secret scan
 - **Trivy config scan** — HIGH/CRITICAL severity, exit-code 1
-- **Import audit** — Ensures LLM ↔ Broker code isolation
+- **Import audit** — Ensures analysis/agent modules never import broker SDKs
 - **Policy checks** — No `latest` tags, no hardcoded secrets in manifests
 
 ---
@@ -236,13 +230,10 @@ flowchart TD
 
     subgraph "Trust Boundary 3 (Authorization)"
         RBAC[Role-Based Access Control]
-        RiskGateway[Pre-Trade Risk Gateway]
-        KillSwitch[Kill Switch]
     end
 
     subgraph "Trusted (Internal)"
         API[API Service]
-        OMS[OMS Service]
         DB[(PostgreSQL)]
         Redis[(Redis)]
     end
@@ -251,9 +242,7 @@ flowchart TD
     Attacker --> CF
     Caddy --> Auth --> RateLimit --> RBAC
     RBAC --> API
-    RBAC --> RiskGateway --> KillSwitch --> OMS
     API --> DB
-    OMS --> DB
     API --> Redis
 ```
 
@@ -273,4 +262,3 @@ flowchart TD
 ### Sensitive Data Handling
 - Passwords stored as `SecretStr` (Pydantic) — never serialized to logs
 - `Redactor` processor scrubs sensitive keys from structured logs
-- Trade journal is append-only (UPDATE/DELETE revoked at DB level)

@@ -3,8 +3,8 @@ import { test, expect } from '@playwright/test';
 test.describe('Navigation', () => {
   test('home page loads with correct title', async ({ page }) => {
     await page.goto('/');
-    await expect(page).toHaveTitle('Astraeus — Operator Terminal');
-    await expect(page.getByText('Astraeus Operator Terminal')).toBeVisible();
+    await expect(page).toHaveTitle('Astraeus — Research Terminal');
+    await expect(page.getByText('Astraeus Research Terminal')).toBeVisible();
   });
 
   test('sidebar navigation works', async ({ page }) => {
@@ -14,13 +14,13 @@ test.describe('Navigation', () => {
     await page.getByRole('link', { name: 'Approve' }).click();
     await expect(page.getByText('Recommendations')).toBeVisible();
 
-    // Navigate to orders
-    await page.getByRole('link', { name: 'Orders' }).click();
-    await expect(page.getByText('Order Book')).toBeVisible();
+    // Navigate to backtests
+    await page.getByRole('link', { name: 'Backtests' }).click();
+    await expect(page.getByText('Backtests')).toBeVisible();
 
-    // Navigate to kill switch
-    await page.getByRole('link', { name: 'Kill Switch' }).click();
-    await expect(page.getByText('Kill Switches')).toBeVisible();
+    // Navigate to data health
+    await page.getByRole('link', { name: 'Data Health' }).click();
+    await expect(page.getByText('Data Health')).toBeVisible();
   });
 
   test('command palette opens with Ctrl+K', async ({ page }) => {
@@ -40,27 +40,6 @@ test.describe('Navigation', () => {
   test('status bar shows connection state', async ({ page }) => {
     await page.goto('/');
     await expect(page.getByText('Disconnected')).toBeVisible();
-  });
-});
-
-test.describe('Kill Switch', () => {
-  test('displays all scopes', async ({ page }) => {
-    await page.goto('/kill-switch');
-    await expect(page.getByText('global')).toBeVisible();
-    await expect(page.getByText('account:alpaca-paper-1')).toBeVisible();
-    await expect(page.getByText('strategy:momentum_xs')).toBeVisible();
-  });
-
-  test('arm button requires reason', async ({ page }) => {
-    await page.goto('/kill-switch');
-    // Arm buttons should be disabled without reason
-    const armButtons = page.getByRole('button', { name: 'Arm' });
-    const firstArm = armButtons.first();
-    await expect(firstArm).toBeDisabled();
-
-    // Fill reason
-    await page.getByPlaceholder('e.g. maintenance window').fill('test reason');
-    await expect(firstArm).toBeEnabled();
   });
 });
 

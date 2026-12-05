@@ -1,7 +1,7 @@
 [project]
 name = "astraeus"
 version = "0.1.0"
-description = "Institutional-grade AI trading and research platform."
+description = "AI-powered quantitative market research and portfolio analysis platform."
 requires-python = ">=3.14,<3.15"
 readme = "README.md"
 license = { text = "MIT" }
@@ -19,7 +19,7 @@ dev = [
 ]
 
 [tool.uv.workspace]
-members = ["apps/api", "apps/workers", "apps/oms", "apps/recon_worker", "libs/*"]
+members = ["apps/api", "apps/workers", "libs/*"]
 
 [tool.uv.sources]
 astraeus-domain = { workspace = true }
@@ -41,11 +41,6 @@ astraeus-recommender = { workspace = true }
 astraeus-regime = { workspace = true }
 astraeus-ensemble = { workspace = true }
 astraeus-auth = { workspace = true }
-astraeus-trading = { workspace = true }
-astraeus-brokers = { workspace = true }
-astraeus-risk = { workspace = true }
-astraeus-oms = { workspace = true }
-astraeus-recon-worker = { workspace = true }
 astraeus-api = { workspace = true }
 astraeus-workers = { workspace = true }
 
@@ -53,7 +48,7 @@ astraeus-workers = { workspace = true }
 target-version = "py314"
 line-length = 100
 src = ["apps", "libs"]
-extend-exclude = ["**/migrations/versions"]
+extend-exclude = ["**/migrations/versions", "_bmad", "graphify-out"]
 
 [tool.ruff.lint]
 select = [
@@ -127,11 +122,6 @@ ignore = [
 "libs/recommender/**" = ["E501"]
 "libs/regime/**" = ["E501"]
 "libs/ensemble/**" = ["E501"]
-"libs/trading/**" = ["E501"]
-"libs/brokers/**" = ["E501", "B027"]
-"libs/risk/**" = ["E501", "S105"]
-"apps/oms/**" = ["E501", "PLW0603"]
-"apps/recon_worker/**" = ["E501"]
 
 [tool.mypy]
 python_version = "3.14"
@@ -174,7 +164,6 @@ module = [
     "hmmlearn.*",
     "sklearn.*",
     "alpaca.*",
-    "ib_insync.*",
     "jose.*",
 ]
 ignore_missing_imports = true
@@ -195,11 +184,6 @@ module = [
     "astraeus_recommender.*",
     "astraeus_regime.*",
     "astraeus_ensemble.*",
-    "astraeus_trading.*",
-    "astraeus_brokers.*",
-    "astraeus_risk.*",
-    "astraeus_oms.*",
-    "astraeus_recon_worker.*",
 ]
 strict = false
 disable_error_code = ["attr-defined", "no-any-return", "arg-type", "assignment", "no-untyped-def", "unused-ignore", "type-arg", "operator", "list-item", "no-untyped-call", "misc", "valid-type", "name-defined", "import-not-found", "untyped-decorator", "no-redef", "union-attr", "index", "var-annotated"]

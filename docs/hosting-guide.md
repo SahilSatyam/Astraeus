@@ -350,11 +350,6 @@ astraeus.example.com {
     handle /ws/* {
         reverse_proxy api:8000
     }
-
-    # OMS API
-    handle /oms/* {
-        reverse_proxy oms:8001
-    }
 }
 ```
 
@@ -376,7 +371,6 @@ You should see all services running:
 ```
 NAME                  STATUS
 astraeus-api-1        Up (healthy)
-astraeus-oms-1        Up
 astraeus-workers-1    Up
 astraeus-web-1        Up
 astraeus-postgres-1   Up (healthy)
@@ -563,7 +557,6 @@ df -h
 | PostgreSQL + TimescaleDB | 2–4 GB |
 | Workers (NLP models loaded) | 2–3 GB |
 | API | 300–500 MB |
-| OMS | 200–300 MB |
 | Web (Next.js) | 200–400 MB |
 | Redis | 100–300 MB |
 | MinIO | 100–200 MB |
@@ -769,7 +762,7 @@ Make sure your API allows requests from the Vercel domain. Update CORS settings 
 
 On the VPS, you no longer need the `web` service. Edit `compose.prod.yml`:
 - Remove the `web` service block
-- Update Caddy to only proxy API/OMS/WS (remove the frontend `handle /*` block)
+- Update Caddy to only proxy API/WS (remove the frontend `handle /*` block)
 
 This saves ~512MB RAM on the VPS and gives you instant frontend deploys via Vercel.
 

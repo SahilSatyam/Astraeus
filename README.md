@@ -1,25 +1,27 @@
 # Astraeus
 
-AI-powered quantitative trading and research platform. Built for a solo engineer, designed to scale.
+AI-powered quantitative market research and portfolio analysis platform (analysis-only — no order execution or live trading). Built for a solo engineer, designed for reproducible research.
 
 ---
 
 ## What It Does
 
-Astraeus is a full-spectrum quantitative trading platform that unifies real-time market data ingestion, alternative-data NLP analysis, portfolio optimization, an event-sourced order management system (OMS), and an AI copilot into a single deployable stack. It runs on a single VPS and scales to ~500 concurrent users before requiring infrastructure changes.
+Astraeus is a quantitative research and portfolio analysis platform that unifies historical and real-time market data ingestion, point-in-time feature engineering, alternative-data NLP analysis, strategy backtesting, portfolio optimization and risk analytics, and an AI research copilot into a single deployable stack.
+
+> **Scope:** Astraeus is strictly an **analysis project** — it does not submit orders or perform live or paper trading.
 
 ### Live vs Planned
 
 | Capability | Status | Details |
 |------------|--------|---------|
-| **Market data** | Live | WebSocket streaming (Alpaca paper), historical backfill (Yahoo Finance no key needed), gap detection, data lineage |
+| **Market data** | Live | Historical backfill (Yahoo Finance no key needed; Polygon/Alpaca optional), streaming ingestion, gap detection, data lineage |
+| **Point-in-time features** | Live | Bitemporal feature store (`event_ts` / `knowledge_ts`) and survivorship-bias-aware universe tables |
 | **Alternative data** | Conditional | Reddit/RSS/EDGAR ingestion requires API keys; NLP pipeline (FinBERT, spaCy, BERTopic) downloads models from HuggingFace on first use |
-| **AI copilot** | Conditional | Multi-agent RAG workflows over filings/news via pgvector; LLM integration (Anthropic Claude, OpenAI GPT-4) requires API keys |
-| **OMS** | Live | Event-sourced order management with pre-trade risk checks, kill switches, circuit breakers; position tracking; reconciliation diffs |
-| **Portfolio optimization** | Live | Convex optimization (cvxpy), regime detection (HMM), ensemble strategies |
-| **Reconciliation** | Live | 5-second loop comparing local state vs broker positions; automated discrepancy alerts |
-| **Web operator terminal** | Live | Next.js 16 React 19 App Router, Tailwind CSS 4, Zustand, TanStack Query |
-| **Production deployment** | Planned | Single VPS Docker Compose + Caddy + Helm charts; automated backups; CI/CD via GitHub Actions |
+| **AI research copilot** | Conditional | Multi-agent RAG workflows over filings/news via pgvector; LLM integration (Anthropic Claude, OpenAI GPT-4) requires API keys |
+| **Backtesting & strategies** | Live | Vectorized and event-driven backtesters with transaction cost models, PSR/DSR metrics, and walk-forward evaluation |
+| **Portfolio & risk analytics** | Live | Convex optimization (cvxpy), regime detection (HMM), VaR/CVaR, stress scenarios, and factor attribution |
+| **Web research terminal** | Live | Next.js 16 React 19 App Router, Tailwind CSS 4, Zustand, TanStack Query |
+| **Production deployment** | Planned | Single VPS Docker Compose + Caddy; automated backups; CI/CD via GitHub Actions |
 
 ---
 
@@ -30,9 +32,7 @@ flowchart TD
     %% Services
     subgraph "Application Services"
         API[API Service<br/>FastAPI • port 8000]
-        OMS[OMS Service<br/>Event-sourced • port 8001]
-        WORKERS[Workers<br/>Outbox, streaming, nightly jobs]
-        RECON[Recon Worker<br/>5s broker vs local loop]
+        WORKERS[Workers<br/>Outbox, streaming, nightly & NLP jobs]
         WEB[Web UI<br/>Next.js • port 3001]
     end
 
@@ -63,7 +63,6 @@ flowchart TD
     %% CI/CD
     subgraph "CI/CD"
         GH[GitHub Actions<br/>build → GHCR → SSH deploy]
-        HELM[Helm charts<br/>apps/*/deploy/chart]
     end
 
     %% Connections
@@ -73,7 +72,7 @@ flowchart TD
     API --> OTLP
     API --> PROMS
     WORKERS --> RS
-    RECON --> PG
+    WORKERS --> PG
     WEB -->|proxied| API
 
     OTLP --> Jaeger[Jaeger All-in-One]
@@ -110,16 +109,10 @@ flowchart LR
         FEAT[Feature Store<br/>rolling windows • regimes]
     end
 
-    subgraph "Analytics"
+    subgraph "Analytics & Outputs"
         RAG[RAG Hybrid Retrieval<br/>BM25 + pgvector]
-        RECO[Recommendations<br/>cvxpy • HMM • ensemble]
+        RECO[Portfolio & Risk<br/>cvxpy • HMM • attribution]
         BACKTEST[Backtest Engine<br/>fill models • cost model]
-    end
-
-    subgraph "Execution"
-        OMS[OMS<br/>event-sourced orders]
-        RECON[Recon Worker<br/>5s broker vs local]
-        KILL[Kill Switch<br/>pre-trade risk checks]
     end
 
     subgraph "Presentation"
@@ -139,44 +132,11 @@ flowchart LR
     FEAT --> RECO
     FEAT --> BACKTEST
 
-    RECO --> OMS
     BACKTEST --> RECO
-    OMS --> KILL
-    KILL --> RECON
-    RECON --> MD
-
-    OMS --> WEB
-    RECON --> GRAFANA
+    RECO --> WEB
+    RAG --> WEB
+    BACKTEST --> GRAFANA
     MD --> JAEGER
-```
-
-### Reconciliation Loop
-
-```mermaid
-sequenceDiagram
-    participant Broker as Broker API
-    participant OMS as OMS Service
-    participant Recon as Recon Worker
-    participant Redis as Redis Stream
-    participant PG as PostgreSQL
-
-    loop Every 5 seconds
-        Recon->>Broker: GET /positions (broker state)
-        Broker-->>Recon: broker_positions
-        Recon->>PG: SELECT * FROM positions (local state)
-        PG-->>Recon: local_positions
-        Recon->>Recon: diff(broker, local)
-        alt discrepancy detected
-            Recon->>Redis: XADD recon:dlq {diff}
-            Recon->>OMS: POST /recon/diff {diff}
-            OMS->>PG: INSERT INTO recon_diffs
-            OMS-->>Recon: 201 created
-        else states match
-            Recon->>Redis: XADD recon:heartbeat {ts}
-        end
-    end
-
-    Note over Recon,Redis: Dead-letter queue processed<br/>by manual triage or auto-retry
 ```
 
 ### Hybrid Retrieval Architecture
@@ -303,29 +263,26 @@ flowchart TD
 | **Tracing** | OpenTelemetry → Jaeger (OTLP/gRPC batch) | Standard observability stack; batch export reduces overhead; W3C TraceContext propagation |
 | **RAG retrieval** | pgvector hybrid (full-text + semantic) | Avoids separate vector database cost/complexity; leverages PostgreSQL expertise already in stack |
 | **Auth** | JWT + shared secret with NextAuth | Unifies API and web auth; no external IdP required for local/dev; production uses strong random secret |
-| **Package mgmt** | uv workspace monorepo | Single lockfile (`uv.lock`) for 22 Python libs + 4 apps; deterministic installs; fast parallel resolution |
+| **Package mgmt** | uv workspace monorepo | Single lockfile (`uv.lock`) for 19 Python libs + 2 Python apps; deterministic installs; fast parallel resolution |
 
 ---
 
 ## Hard Problems & Design Tradeoffs
 
-### 1. Recon / Idempotency Problem
+### 1. Point-in-Time (PIT) Feature Retrieval & Data Lineage
 
-**The challenge:** The 5-second reconciliation loop continuously compares local position state against broker-reported positions. Orders must be idempotent — re-processing the same order shouldn't double-position or double-charge. The system must handle network partitions, duplicate webhook deliveries, and restart recovery without data loss or corruption.
+**The challenge:** Quantitative backtests silently lie whenever features leak future information (`knowledge_ts` after `as_of_ts`) or omit delisted/merged tickers. At the same time, market data ingestion from multiple feeds needs gap detection and deterministic replay.
 
 **What we built:**
-- Event-sourced OMS: every order mutation is an immutable event; position is derived by replaying events
-- Idempotency keys: each client order generates a UUID; the API rejects duplicate submissions with the same key
-- Outbox pattern: order events are written to a Redis stream before broker dispatch; the recon worker processes from the stream, guaranteeing at-least-once delivery
-- Dead-letter queue: malformed or persistently failed orders are routed to a DLQ for manual triage, not silently lost
+- Bitemporal feature retrieval (`libs/features/astraeus_features/retrieval.py`): every read requires a timezone-aware `as_of_ts` and enforces `event_ts <= as_of AND knowledge_ts <= as_of`, validated against `security_master`
+- Survivorship-bias-aware universe tables (`libs/universe`) retaining delisted/merged symbols
+- Ingestion reliability (`libs/marketdata`): gap detection, corporate-action price adjustments, dead-letter queues, and data lineage tracking
 
 **Tradeoff made:**
-- **Consistency over availability** for the reconciliation loop — the 5-second loop may briefly report discrepancies during network partitions, but guarantees eventual consistency once the partition heals.
-- Outbox adds ~150ms latency per order write but eliminates the need for distributed transaction coordination (two-phase commit across Postgres + broker).
+- **Correctness over raw speed:** Strict bitemporal SQL filtering and `security_master` validation add query overhead compared to flat OHLCV tables, so large backtests materialize features ahead of time.
 
 **What we'd do differently:**
-- Add a compact persisted checkpoint of the last-reconciled offset per broker, enabling faster resync after crashes rather than replaying from the beginning of the stream.
-- Use a deterministic event numbering scheme (Lamport timestamps) instead of UUID-only dedup, making replay idempotency checks O(1) rather than requiring a DB query per event.
+- Pre-compute Parquet snapshots in MinIO for long historical research panels so repeated backtest sweeps read columnar files instead of hitting PostgreSQL repeatedly.
 
 ---
 
@@ -377,7 +334,6 @@ flowchart TD
 | **Concurrent users (local Compose)** | ~50 before RAM pressure | 16GB RAM recommended; swap to disk degrades p95 latency 3–5× |
 | **Docker image size** | ~2.1 GB (api + workers base) | Plus ~800 MB MinIO + ~600 MB Redis volumes on disk |
 | **Sharpe ratio (sample backtest, 1yr SPY)** | 1.82 (simple fill) / 1.47 (participant-weighted) | PSR (Bailey & López de Prado) = 0.68 — not statistically significant at α=0.05; DSR penalty for 15 strategy variants = 0.41 |
-| **Recon loop latency** | p95 = 4.2s (5s target) | Spike to 12s during Docker Compose network initialization; stabilizes after 2nd restart |
 | **RAG retrieval precision @ 10** | 0.62 (hybrid BM25+vector) / 0.48 (vector-only) | Tested on 500 SEC EDGAR filings + 100 finance news articles; BM25 contributes ~40% of top-10 relevance |
 | **Observability data freshness** | Metrics scraped every 15s; traces batched every 5s | Jaeger UI latency ~2s; Grafana dashboard refresh every 10s |
 | **Frontend Time-to-Interactive** | ~2.1s (on localhost:3001) | Measured on MacBook Pro M1 Pro, 16GB; production behind Caddy TLS adds ~150ms per request |
@@ -517,15 +473,14 @@ With Docker Desktop WSL integration, ports are also on Windows `localhost`. Stop
 
 | Limitation | Why it matters | Planned mitigation |
 |------------|----------------|---------------------|
-| **No live market data without API keys** | Alpaca streaming key required for real-time websocket feeds; Yahoo Finance fallback only provides end-of-day bars | Open a free Alpaca paper tier account; we document the keys and secret setup in `infra/docker/.env.prod.example` |
+| **No real-time feeds without API keys** | Alpaca/Polygon keys are needed for live streaming market data; Yahoo Finance fallback provides end-of-day bars for historical analysis | Use Yahoo Finance for key-less historical analysis, or add free Alpaca/Polygon data keys in `.env` |
 | **AI copilot disabled without LLM keys** | Claude/OpenAI keys required for multi-agent RAG workflows; no fallback mock mode | Add a deterministic rule-based copilot mode (keyword-matched responses) for key-less development |
-| **Single-VPS deployment only** | No Kubernetes multi-node HA scaling built-in; Helm charts exist but haven't been tested at >500 users | Roadmap: add K8s-autoscaling rules for API + workers; horizontal pod autoscaler based on Redis stream length and PG connection pool |
-| **Recon loop assumes stable broker connection** | Kill-switch and circuit-breaker logic requires persistent WebSocket to broker; disconnects cause stale position alerts | Implement automatic reconnection with exponential backoff; persist last-known good state for graceful degradation |
-| **Transaction cost model static parameters** | Market structure changes (fee schedules, maker-taker regimes) require manual re-calibration | Add admin UI to adjust cost parameters with versioned snapshots; automatic calibration against live fill data after N orders |
-| **RAG context window limits retrieval depth** | 6 chunks × 800 tokens = 4,800 tokens; long documents may be truncated, losing key information | Investigate sliding-window chunking + query expansion; prototype `chromadb` or `Qdrant` as dedicated vector store when corpus exceeds 2,000 documents |
+| **Single-VPS deployment only** | Designed around single-node Docker Compose; no multi-node HA clustering built-in | Vertical scaling on VPS (`docs/infrastructure-evaluation.md`) |
+| **Transaction cost model static parameters** | Simulated market-impact and spread parameters are calibrated once on historical SPY/VOO data | Add UI/config controls to run sensitivity sweeps (e.g., 1.5×–2× spread stress) during backtest analysis |
+| **RAG context window limits retrieval depth** | 6 chunks × 800 tokens = 4,800 tokens; long documents may be truncated, losing key information | Investigate sliding-window chunking + query expansion; evaluate dedicated vector store if corpus grows significantly |
 
-**Credibility principle:** Naming weaknesses before an interviewer does is the fastest trust-build. Astraeus is production-ready for research-side strategies, paper trading, and infrastructure learning — but production execution with real capital requires: (1) API keys for market data/broker connectivity, (2) LLM keys for copilot, (3) adequate RAM/CPU for your user load, and (4) periodic recon parameter review. The codebase is structured so each of these can be added incrementally without rewriting the core.
+**Credibility principle:** Naming weaknesses before an interviewer does is the fastest trust-build. Astraeus is built purely for quantitative research, backtesting, portfolio/risk analytics, and AI-assisted filing/news analysis — it does **not** perform live or paper trading. Production analysis deployment only requires: (1) market data API keys if you go beyond Yahoo Finance end-of-day bars, (2) LLM keys if you enable the AI copilot, and (3) adequate RAM/CPU for batch NLP workloads.
 
 ---
 
-*Built for the solo engineer who thinks like a quant, designs like an architect, and executes like a trader. Astraeus — Where research meets execution.*
+*Built for the solo engineer who thinks like a quant, designs like an architect, and demands reproducible research. Astraeus — Analysis without execution risk.*

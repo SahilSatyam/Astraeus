@@ -32,7 +32,7 @@ docker compose -f compose.prod.yml up -d --remove-orphans
 2. Redis (waits for `redis-cli ping`)
 3. MinIO (waits for health endpoint)
 4. API (runs migrations, then starts uvicorn)
-5. OMS, Workers
+5. Workers
 6. Web
 7. Caddy (depends on API + Web)
 
@@ -95,33 +95,6 @@ Workers handle SIGINT/SIGTERM:
 3. Increase pool size: Set `ASTRAEUS_DB_POOL_SIZE=20` and restart
 4. Check for connection leaks in recent code changes
 
-### Kill Switch Accidentally Armed
-
-**Symptoms:** All order submissions return 423
-
-**Resolution:**
-```bash
-# Check kill switch state
-curl -H "Authorization: Bearer $TOKEN" http://localhost:8001/killswitch/status
-
-# Disarm (requires operator role)
-curl -X POST -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"scope": "global"}' \
-  http://localhost:8001/killswitch/disarm
-```
-
-### Reconciliation Drift Detected
-
-**Symptoms:** `reconciliation_diff` entries appearing
-
-**Resolution:**
-1. Check diffs: `SELECT * FROM reconciliation_diff WHERE resolved_at IS NULL;`
-2. Compare local vs broker positions
-3. If broker is source of truth, update local position
-4. If local is correct, investigate broker-side issue
-5. Mark resolved: `UPDATE reconciliation_diff SET resolved_at = now(), resolution = 'manual' WHERE diff_id = '...';`
-
 ---
 
 ## Disaster Recovery
@@ -141,7 +114,7 @@ docker exec astraeus-postgres-1 pg_dump -U astraeus -d astraeus | gzip > backup_
 
 ```bash
 # Stop services that write to DB
-docker compose stop api oms workers
+docker compose stop api workers
 
 # Restore from backup
 gunzip -c backup_20260531.sql.gz | docker exec -i astraeus-postgres-1 psql -U astraeus -d astraeus
@@ -150,7 +123,7 @@ gunzip -c backup_20260531.sql.gz | docker exec -i astraeus-postgres-1 psql -U as
 make migrate
 
 # Restart services
-docker compose start api oms workers
+docker compose start api workers
 ```
 
 ### Full Environment Recovery

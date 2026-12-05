@@ -1,13 +1,15 @@
-# Astraeus Web — Operator Terminal
+# Astraeus Web — Research & Analysis Terminal
 
-Phase 9 frontend: an institutional-grade operator terminal built with Next.js (App Router), TypeScript, and Tailwind CSS.
+Phase 9 frontend: a quantitative market research and portfolio analysis terminal built with Next.js (App Router), TypeScript, and Tailwind CSS.
+
+> **Scope:** Astraeus is strictly an analysis project — no order execution or live/paper trading is performed.
 
 ## Architecture
 
 - **Framework:** Next.js 16 with App Router, React Server Components where applicable
 - **Styling:** Tailwind CSS + semantic finance color tokens (`src/styles/tokens.css`)
 - **State:** Zustand (cross-tree), TanStack Query (server state), URL state (filters)
-- **Real-time:** WebSocket for hot data (PnL, positions), SSE for log-style streams (agent steps)
+- **Real-time:** WebSocket for streaming market data / analytical updates, SSE for log-style streams (agent research steps)
 - **Charts:** ECharts (general), Lightweight Charts (price-only views)
 - **Tables:** TanStack Table + react-virtual for virtualized grids
 - **Auth:** NextAuth (single-user JWT for scope mode)
@@ -23,9 +25,7 @@ Phase 9 frontend: an institutional-grade operator terminal built with Next.js (A
 | `(quant)/backtests` | Phase 3 | Backtest results, equity curves |
 | `(quant)/optimization` | Phase 4 | Portfolio optimizer |
 | `(portfolio)/*` | Phase 4 | Holdings, exposures, attribution |
-| `(recommendations)/approve` | Phase 7 | Recommendation review + HITL approval |
-| `(trading)/*` | Phase 8 | Orders, positions, live PnL |
-| `(operator)/*` | Cross-phase | Kill switches, reconciliation |
+| `(recommendations)/approve` | Phase 7 | Recommendation review + analyst approval |
 
 ## Development
 

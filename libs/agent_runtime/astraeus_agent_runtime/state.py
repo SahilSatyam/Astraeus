@@ -44,7 +44,6 @@ class AgentState(TypedDict, total=False):
     strategy_output: dict[str, Any]
     risk_output: dict[str, Any]
     portfolio_output: dict[str, Any]
-    execution_output: dict[str, Any]
     compliance_output: dict[str, Any]
 
     # --- Orchestrator bookkeeping ---

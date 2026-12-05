@@ -24,8 +24,6 @@ jobs:
             context: "."
           - app: workers
             context: "."
-          - app: oms
-            context: "."
           - app: web
             context: "."
     steps:

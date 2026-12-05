@@ -13,41 +13,29 @@
 export type Role = 'operator' | 'analyst' | 'viewer';
 
 export interface Permission {
-  canTrade: boolean;
   canApproveRecommendations: boolean;
-  canArmKillSwitch: boolean;
   canRunAgents: boolean;
-  canViewPositions: boolean;
-  canViewPnl: boolean;
+  canViewAnalytics: boolean;
   canManageStrategies: boolean;
 }
 
 const ROLE_PERMISSIONS: Record<Role, Permission> = {
   operator: {
-    canTrade: true,
     canApproveRecommendations: true,
-    canArmKillSwitch: true,
     canRunAgents: true,
-    canViewPositions: true,
-    canViewPnl: true,
+    canViewAnalytics: true,
     canManageStrategies: true,
   },
   analyst: {
-    canTrade: false,
     canApproveRecommendations: true,
-    canArmKillSwitch: false,
     canRunAgents: true,
-    canViewPositions: true,
-    canViewPnl: true,
+    canViewAnalytics: true,
     canManageStrategies: false,
   },
   viewer: {
-    canTrade: false,
     canApproveRecommendations: false,
-    canArmKillSwitch: false,
     canRunAgents: false,
-    canViewPositions: true,
-    canViewPnl: false,
+    canViewAnalytics: true,
     canManageStrategies: false,
   },
 };

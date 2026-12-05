@@ -1,6 +1,6 @@
 # Astraeus — Infrastructure & Hosting Evaluation
 
-> **Context:** Personal project. Optimize for low cost, minimal ops, minimal maintenance, maximum developer productivity. Support AI/ML workloads. Scale comfortably from 1 to ~500 users. Provide a migration path if growth exceeds expectations.
+> **Context:** Personal quantitative research & portfolio analysis project (analysis-only — no order execution or live trading as of 2026-12-05). Optimize for low cost, minimal ops, minimal maintenance, maximum developer productivity. Support AI/ML workloads. Scale comfortably from 1 to ~500 users if ever opened up, with zero wasted execution infrastructure.
 
 ---
 
@@ -28,8 +28,8 @@
 
 ### Architecture Shape
 
-- **5 application services:** API, OMS, Workers, Recon Worker, Web
-- **22 internal libraries** (uv workspace monorepo)
+- **3 application services:** API, Workers, Web
+- **19 internal libraries** (uv workspace monorepo)
 - **Stateful dependencies:** Postgres/TimescaleDB, Redis, MinIO
 - **ML workloads:** NLP pipeline (~2GB RAM), sentiment analysis, embeddings, topic modeling
 - **Real-time:** WebSocket market data streaming, 5-second recon loop
@@ -42,16 +42,14 @@
 - ECharts 6, Lightweight Charts (TradingView)
 - NextAuth 4 (credentials provider, JWT)
 - Feature flags via environment variables
-- Route groups: quant, research, portfolio, trading, recommendations, operator
+- Route groups: quant, research, portfolio, recommendations
 
 ### Backend Services
 
 | Service | Role |
 |---------|------|
-| `apps/api` | Main FastAPI service — health, version, CRUD, AI copilot, recommendations |
-| `apps/oms` | Order Management System — event sourcing, pre-trade risk, circuit breakers |
+| `apps/api` | Main FastAPI service — health, version, CRUD, analytics, AI copilot, recommendations |
 | `apps/workers` | Background workers — outbox relay, streaming, nightly, alt-data, NLP |
-| `apps/recon_worker` | 5-second reconciliation loop (local state vs broker) |
 | `apps/web` | Next.js frontend |
 
 ### Database Requirements
@@ -88,7 +86,6 @@ BERTopic refit is a batch job that can run off-peak — not always-resident.
 - Alt-data ingestion: Reddit (PRAW), RSS (feedparser), SEC EDGAR — scheduled
 - NLP pipeline worker (always-on, document processing)
 - Topic refit worker (BERTopic batch, cron-triggered)
-- Recon worker (5-second loop, broker reconciliation)
 - Market data backfill (on-demand scripts)
 - Celery tasks (portfolio construction, Redis as broker)
 
@@ -96,8 +93,7 @@ BERTopic refit is a batch job that can run off-peak — not always-resident.
 
 | Category | Services |
 |----------|----------|
-| Market Data | Alpaca, Polygon.io, Alpha Vantage, FRED, Yahoo Finance |
-| Brokers | Alpaca, Interactive Brokers (optional), Binance (optional) |
+| Market Data | Alpaca (read-only data), Polygon.io, Alpha Vantage, FRED, Yahoo Finance |
 | Alt-Data | Reddit, RSS feeds, SEC EDGAR |
 | AI/LLM | Anthropic API, OpenAI API |
 
@@ -114,7 +110,7 @@ BERTopic refit is a batch job that can run off-peak — not always-resident.
 | Store | Purpose |
 |-------|---------|
 | PostgreSQL + TimescaleDB | Primary data, time-series hypertables, vector embeddings |
-| Redis | Caching, trading state, idempotency keys, event streaming (Streams), task queue |
+| Redis | Caching, event streaming (Streams), task queue, rate limiting |
 | MinIO | Raw alt-data documents, model artifacts, backfill data |
 
 ### Observability
@@ -141,7 +137,7 @@ BERTopic refit is a batch job that can run off-peak — not always-resident.
 | Processing tens of thousands of events/sec? | No. ~50–200/sec max. |
 | Need event replay? | Not critically. Backfill scripts cover historical data. |
 | Need multiple consumer groups? | 1–2 at most. Redis Streams supports this. |
-| Need durable event sourcing? | OMS uses Postgres-backed event sourcing already. |
+| Need durable event sourcing? | Outbox + PostgreSQL covers research/ingestion audit trails. |
 
 **Recommendation:** Replace Redpanda with Redis Streams.
 
@@ -154,11 +150,9 @@ BERTopic refit is a batch job that can run off-peak — not always-resident.
 
 **Migration approach:** Keep the existing Kafka producer/consumer abstractions in code, swap the transport layer to Redis Streams behind the same interface. This is a backend change, not an architecture rewrite.
 
-### 2.2 Kubernetes Artifacts — Keep Code, Don't Deploy
+### 2.2 Kubernetes & Terraform — Not Needed
 
-**Current state:** The repo contains Helm charts, Tiltfile, Terraform modules (EKS, RDS, S3, KMS, network, IAM-IRSA, observability), ArgoCD GitOps structure, and three environment configs (dev, staging, prod).
-
-**Assessment:** This is future-scalability preparation, not active infrastructure. For a solo engineer on a personal project:
+**Assessment:** For a solo engineer on an analysis-only project:
 
 ```
 Docker Compose + GitHub Actions + SSH deploy
@@ -173,16 +167,14 @@ Terraform + Kubernetes + Helm + ArgoCD
 until you're supporting multiple environments or multiple engineers.
 
 **Recommendation:**
-- Keep all K8s/Terraform code in the repo (it's valuable reference material)
-- Do not deploy or maintain it until revenue or team size justifies it
-- Use Docker Compose for production deployment
-- The Helm charts become relevant at Phase 3–4 of the migration path
+- Do not introduce or maintain K8s/Terraform/Helm/ArgoCD
+- Use Docker Compose for production deployment on a single VPS
 
 ### 2.3 TimescaleDB — Keep It
 
 **Assessment:** This is the one piece of infrastructure complexity that earns its keep.
 
-Trading systems genuinely benefit from:
+Quantitative research & analysis systems genuinely benefit from:
 - Time-series compression (10–20× for historical OHLCV)
 - Continuous aggregates (pre-computed rollups: 1min → 5min → 1hr → 1day)
 - Hypertables (automatic partitioning by time)
@@ -220,7 +212,7 @@ After removing Redpanda and right-sizing NLP estimates:
 
 | Requirement | Minimum | Comfortable |
 |-------------|---------|-------------|
-| Compute (API + OMS) | 2 vCPU, 2GB RAM | 4 vCPU, 4GB RAM |
+| Compute (API) | 2 vCPU, 2GB RAM | 4 vCPU, 4GB RAM |
 | Compute (Workers/NLP) | 2 vCPU, 2GB RAM | 4 vCPU, 4GB RAM |
 | Compute (Web) | 0.5 vCPU, 512MB | 1 vCPU, 1GB |
 | Database | 2 vCPU, 4GB RAM, 50GB SSD | 4 vCPU, 8GB, 100GB |
@@ -251,7 +243,7 @@ After removing Redpanda and right-sizing NLP estimates:
 | LLM API calls/hr | 5–20 | 20–100 | 50–300 | 100–500 | 200–1000 |
 | Market data events/sec | 10–50 | 10–50 | 50–200 | 100–500 | 200–1000 |
 
-**Key insight:** Market data ingestion, NLP processing, and recon loops run regardless of user count. Baseline compute cost exists even for 1 user. However, without Redpanda, the baseline drops significantly.
+**Key insight:** Market data ingestion and batch NLP processing run regardless of user count. Without Redpanda, baseline compute stays low.
 
 ---
 
@@ -305,7 +297,7 @@ After removing Redpanda and right-sizing NLP estimates:
 
 *Add $10–50/mo for LLM API costs depending on usage.*
 
-**Note:** All services (API, OMS, Workers, Web, Postgres, Redis, MinIO, monitoring) run on a single VPS. No separate line items for DB/Redis/streaming — they're all containers on the same box.
+**Note:** All active services (API, Workers, Web, Postgres, Redis, MinIO, monitoring) run on a single VPS. No separate line items for DB/Redis/streaming — they're all containers on the same box.
 
 ### DigitalOcean (Balanced)
 
@@ -355,7 +347,6 @@ After removing Redpanda and right-sizing NLP estimates:
 Single Hetzner VPS
 ├── Docker Compose
 │   ├── API (FastAPI)
-│   ├── OMS (FastAPI)
 │   ├── Workers (all workers, using Redis Streams + Celery)
 │   ├── Web (Next.js)
 │   ├── PostgreSQL + TimescaleDB
@@ -405,7 +396,7 @@ pg_dump -Fc astraeus | rclone rcat hetzner-s3:astraeus-backups/$(date +%Y%m%d).d
 ```
 Hetzner VPS
 ├── Docker Compose
-│   ├── API + OMS
+│   ├── API
 │   ├── Workers
 │   ├── PostgreSQL + TimescaleDB
 │   ├── Redis
@@ -433,15 +424,14 @@ Cloudflare (free)
 
 ---
 
-### Option C: Future-Proof — Hetzner Dedicated + k3s
+### Option C: Future Scale — Hetzner Dedicated + k3s
 
 **Platform:** Hetzner Dedicated AX41-NVMe (6-core Ryzen, 64GB RAM, 2×512GB NVMe, ~€44/mo)
 
 ```
 Hetzner Dedicated AX41-NVMe
-├── k3s (single-node lightweight Kubernetes)
-│   ├── Existing Helm charts (minimal modification)
-│   ├── API + OMS deployments
+├── k3s (single-node lightweight Kubernetes, if ever needed)
+│   ├── API deployment
 │   ├── Workers deployment (resource limits)
 │   ├── Web deployment
 │   ├── PostgreSQL + TimescaleDB (StatefulSet)
@@ -450,15 +440,13 @@ Hetzner Dedicated AX41-NVMe
 │   └── Monitoring (Prometheus, Grafana, Jaeger)
 ├── Traefik Ingress (built into k3s)
 ├── cert-manager (auto-TLS)
-├── Velero (backup to Hetzner Object Storage)
-└── GitHub Actions → helm upgrade
+└── Velero (backup to Hetzner Object Storage)
 ```
 
 **Monthly cost:** ~€44 ($48) fixed regardless of load up to 500 users
 
 **Why choose this over Option A:**
 - 64GB RAM means never thinking about memory
-- Helm charts provide declarative, reproducible deployments
 - Adding nodes later is straightforward
 - Direct migration path to managed K8s if needed
 
@@ -533,27 +521,25 @@ Phase 2: Dedicated Server (Docker Compose or k3s, 64GB)
    ↓ (>500 concurrent users or multiple engineers)
 Phase 3: Multi-node k3s (Hetzner Cloud nodes)
    ↓ (revenue > $5k/mo, compliance needs)
-Phase 4: Managed K8s (EKS/GKE with existing Terraform + Helm)
+Phase 4: Managed K8s (EKS/GKE, if revenue/compliance ever requires it)
 ```
-
-Each phase reuses more of the existing infrastructure code. The Helm charts, Terraform modules, and GitOps setup are an investment that pays off at Phase 3–4.
 
 ---
 
 ## 10. Key Simplifications Summary
 
-| Component | Current | Recommended | Savings |
-|-----------|---------|-------------|---------|
+| Component | Prior Design | Recommended | Savings |
+|-----------|--------------|-------------|---------|
 | Event Streaming | Redpanda + Karapace | Redis Streams | ~1.5GB RAM, 1 fewer service |
 | Orchestration | EKS + Helm + ArgoCD | Docker Compose + SSH | ~$150+/mo, massive ops reduction |
-| IaC | Terraform (7 modules, 3 envs) | Not deployed (kept in repo) | Zero maintenance burden |
+| IaC | Multi-env Terraform | None (Compose only) | Zero maintenance burden |
 | NLP provisioning | 32GB assumed | 16GB, benchmark first | ~€16/mo saved |
 | Schema Registry | Karapace | Not needed (monorepo) | 1 fewer service |
 | **Net effect** | Complex, expensive | Simple, cheap | **~$170+/mo saved, 3 fewer services** |
 
 ---
 
-## 11. What to Keep vs What to Shelve
+## 11. What to Keep vs What to Exclude
 
 ### Keep (earns its complexity)
 
@@ -564,19 +550,11 @@ Each phase reuses more of the existing infrastructure code. The Helm charts, Ter
 - ✅ **GitHub Actions CI** — lint, typecheck, test pipeline stays as-is
 - ✅ **Prometheus + Grafana** — add when you want visibility (optional day 1)
 
-### Shelve (keep code, don't deploy)
+### Excluded from stack
 
-- 📦 **Helm charts** — valuable at Phase 3+
-- 📦 **Terraform modules** — valuable at Phase 4
-- 📦 **ArgoCD GitOps** — valuable with multiple engineers
-- 📦 **Tiltfile / kind cluster** — useful for local K8s dev if needed
-- 📦 **Karapace schema registry** — unnecessary in monorepo
-
-### Remove from production stack
-
-- ❌ **Redpanda** — replaced by Redis Streams
-- ❌ **EKS** — not deployed, not needed
-- ❌ **Multi-environment Terraform** — one environment is fine
+- ❌ **Redpanda + Karapace** — replaced by Redis Streams
+- ❌ **Kubernetes / Helm / ArgoCD / EKS** — single-VPS Compose only
+- ❌ **Terraform** — not needed for single-VPS deployment
 
 ---
 

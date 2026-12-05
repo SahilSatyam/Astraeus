@@ -1,23 +1,15 @@
 /**
  * Global client state via Zustand.
  *
- * Cross-tree shared state: active account, selected ticker, kill-switch status,
- * command palette open state, connection status.
+ * Cross-tree shared state: selected ticker, command palette open state,
+ * connection status, theme.
  */
 
 import { create } from 'zustand';
 
 interface AppState {
-  // Active context
-  activeAccount: string;
-  setActiveAccount: (account: string) => void;
-
   selectedTicker: string | null;
   setSelectedTicker: (ticker: string | null) => void;
-
-  // Kill switch
-  killSwitchArmed: Record<string, boolean>;
-  setKillSwitchArmed: (scope: string, armed: boolean) => void;
 
   // Command palette
   commandPaletteOpen: boolean;
@@ -35,17 +27,8 @@ interface AppState {
 }
 
 export const useAppStore = create<AppState>((set) => ({
-  activeAccount: 'alpaca-paper-1',
-  setActiveAccount: (account) => set({ activeAccount: account }),
-
   selectedTicker: null,
   setSelectedTicker: (ticker) => set({ selectedTicker: ticker }),
-
-  killSwitchArmed: {},
-  setKillSwitchArmed: (scope, armed) =>
-    set((state) => ({
-      killSwitchArmed: { ...state.killSwitchArmed, [scope]: armed },
-    })),
 
   commandPaletteOpen: false,
   openCommandPalette: () => set({ commandPaletteOpen: true }),

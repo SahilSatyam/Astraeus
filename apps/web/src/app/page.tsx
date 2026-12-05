@@ -8,10 +8,10 @@ export default function HomePage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-lg font-semibold text-[var(--color-text-primary)]">
-          Astraeus Operator Terminal
+          Astraeus Research Terminal
         </h1>
         <p className="text-sm text-[var(--color-text-secondary)] mt-1">
-          Quantitative trading platform — research, recommendations, execution.
+          Quantitative research and portfolio analysis — data, backtests, risk, and AI copilot.
         </p>
       </div>
 
@@ -23,15 +23,15 @@ export default function HomePage() {
           accent="var(--color-status-info)"
         />
         <QuickLink
-          href="/trading/orders"
-          title="Trading"
-          description="Live orders, positions, and PnL"
+          href="/research/data-health"
+          title="Data Health"
+          description="Market data ingestion runs, gaps, and lineage"
           accent="var(--color-positive)"
         />
         <QuickLink
-          href="/operator/kill-switch"
-          title="Operator"
-          description="Kill switches, reconciliation, system health"
+          href="/quant/optimization"
+          title="Optimization"
+          description="Portfolio construction, constraints, and risk checks"
           accent="var(--color-status-warning)"
         />
         <QuickLink

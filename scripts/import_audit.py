@@ -1,13 +1,11 @@
-"""Import-graph audit: enforce LLM/agent → broker isolation.
+"""Import-graph audit: enforce analysis-only isolation (no broker/OMS imports).
 
-Architectural rule: there is NO code path from any agent module to any
+Architectural rule: there is NO code path from any analysis/agent module to any
 broker SDK. This script verifies that rule at CI time.
 
 Forbidden import paths:
-- libs/agents/** cannot import from libs/brokers/**
-- libs/agents/** cannot import from apps/oms/**
-- libs/recommender/**/stages/thesis.py cannot import from libs/brokers/**
-- apps/oms/** cannot import from libs/agent_runtime/**
+- libs/agent_runtime/** cannot import broker SDKs
+- libs/recommender/** cannot import broker SDKs
 
 Run: python scripts/import_audit.py
 Exit code 0 = pass, 1 = violation found.
@@ -31,16 +29,6 @@ RULES: list[tuple[str, list[str], str]] = [
         "libs/recommender/**/*.py",
         ["astraeus_brokers", "astraeus_oms", "alpaca", "ib_insync", "binance"],
         "Recommender must not import broker/OMS modules",
-    ),
-    (
-        "apps/oms/**/*.py",
-        ["astraeus_agent_runtime", "astraeus_recommender"],
-        "OMS must not import agent/recommender modules",
-    ),
-    (
-        "libs/brokers/**/*.py",
-        ["astraeus_agent_runtime", "astraeus_recommender"],
-        "Brokers must not import agent/recommender modules",
     ),
 ]
 
@@ -88,7 +76,7 @@ def main() -> int:
     all_violations: list[str] = []
 
     print("=" * 60)
-    print("Import-Graph Audit: LLM/Agent ↔ Broker Isolation")
+    print("Import-Graph Audit: Analysis-Only Isolation")
     print("=" * 60)
 
     for source_glob, forbidden, description in RULES:

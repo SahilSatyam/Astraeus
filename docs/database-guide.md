@@ -85,47 +85,6 @@ erDiagram
         varchar source
         jsonb raw_payload
     }
-
-    order_t {
-        uuid order_id PK
-        text client_order_id UK
-        text account_id
-        text strategy_id
-        text symbol
-        text side
-        numeric qty
-        text order_type
-        numeric limit_price
-        text tif
-        text state
-        text submitted_to
-        text broker_order_id
-    }
-
-    order_event {
-        bigint event_seq PK
-        uuid order_id FK
-        text event_type
-        jsonb payload
-        timestamptz occurred_at
-    }
-
-    fill {
-        uuid fill_id PK
-        uuid order_id FK
-        numeric qty
-        numeric price
-        numeric fees
-        text venue
-        timestamptz occurred_at
-    }
-
-    position {
-        text account_id PK
-        text symbol PK
-        numeric qty
-        numeric avg_cost
-    }
 ```
 
 ## Tables by Phase
@@ -185,17 +144,6 @@ erDiagram
 | `tool_call_ledger` | Tool invocation tracking |
 | `prompt_registry` | Versioned prompts with lifecycle |
 | `hitl_queue` | Human-in-the-loop items |
-
-### Phase 8 — Trading Infrastructure
-| Table | Purpose |
-|-------|---------|
-| `order_t` | Order records with state machine |
-| `order_event` | Append-only event log |
-| `fill` | Individual fill records |
-| `position` | Current position snapshot |
-| `reconciliation_diff` | Detected drift |
-| `kill_switch_state` | Kill switch per scope |
-| `trade_journal` | Append-only audit log |
 
 ---
 
@@ -276,9 +224,4 @@ ORDER BY ts DESC LIMIT 30;
 ### Unpublished Outbox Events
 ```sql
 SELECT * FROM outbox WHERE published_at IS NULL ORDER BY id LIMIT 100;
-```
-
-### Active Kill Switches
-```sql
-SELECT * FROM kill_switch_state WHERE armed = true;
 ```

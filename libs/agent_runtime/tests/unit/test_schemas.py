@@ -7,7 +7,6 @@ from datetime import UTC, datetime
 from astraeus_agent_runtime.schemas import (
     Citation,
     ComplianceResult,
-    ExecutionAdvice,
     ResearchFinding,
     ResearchOutput,
     RiskAssessment,
@@ -97,20 +96,6 @@ class TestRiskAssessment:
             narrative="All checks passed.",
         )
         assert output.hitl_required is False
-
-
-class TestExecutionAdvice:
-    """Test ExecutionAdvice schema."""
-
-    def test_always_requires_human(self) -> None:
-        """Critical: Phase 6 execution advice always requires human execution."""
-        advice = ExecutionAdvice(algo="TWAP")
-        assert advice.requires_human_execution is True
-
-    def test_valid_algos(self) -> None:
-        for algo in ("TWAP", "VWAP", "IS", "POV", "MARKET"):
-            advice = ExecutionAdvice(algo=algo)
-            assert advice.algo == algo
 
 
 class TestComplianceResult:

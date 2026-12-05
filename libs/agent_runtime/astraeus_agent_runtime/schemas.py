@@ -128,20 +128,6 @@ class RiskAssessment(BaseModel):
     hitl_reason: str | None = None
 
 
-# --- Execution Agent ---
-
-
-class ExecutionAdvice(BaseModel):
-    """v1 — Execution agent structured output. Advisory only in Phase 6."""
-
-    schema_version: str = "v1"
-    algo: Literal["TWAP", "VWAP", "IS", "POV", "MARKET"]
-    slicing_horizon_minutes: int = 30
-    participation_rate_max: float = 0.05
-    caveats: list[str] = Field(default_factory=list)
-    requires_human_execution: Literal[True] = True  # always True in Phase 6
-
-
 # --- Portfolio Agent ---
 
 

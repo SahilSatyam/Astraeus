@@ -18,8 +18,8 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Astraeus — Operator Terminal',
-  description: 'Institutional-grade quantitative trading platform',
+  title: 'Astraeus — Research Terminal',
+  description: 'AI-powered quantitative market research and portfolio analysis platform',
 };
 
 export default function RootLayout({

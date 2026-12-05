@@ -1,8 +1,8 @@
 """Rate limiting middleware backed by Redis (with in-memory fallback).
 
-Protects against accidental order floods and API abuse. Per-route limits are
-configurable via :class:`RateLimitConfig` (see env vars below); writes go
-through Redis so multiple API replicas share state.
+Protects against API abuse. Per-route limits are configurable via
+:class:`RateLimitConfig` (see env vars below); writes go through Redis so
+multiple API replicas share state.
 
 Env vars (all optional):
 
@@ -10,8 +10,6 @@ Env vars (all optional):
   the (per-pod) in-memory limiter, which is suitable only for single-replica
   deployments and dev.
 - ``ASTRAEUS_RATE_LIMIT_GLOBAL`` — global default rpm (default: 300).
-- ``ASTRAEUS_RATE_LIMIT_OMS_ORDERS`` — POST/PUT to /oms/orders (default: 60).
-- ``ASTRAEUS_RATE_LIMIT_KILLSWITCH`` — kill switch (default: 10).
 - ``ASTRAEUS_RATE_LIMIT_AGENTS_RUNS`` — agent runs (default: 20).
 - ``ASTRAEUS_RATE_LIMIT_RECO_REPLAY`` — pipeline replay (default: 5).
 """
@@ -65,8 +63,6 @@ class RateLimitConfig:
             global_limit=_env_int("ASTRAEUS_RATE_LIMIT_GLOBAL", 300),
             window_seconds=_env_int("ASTRAEUS_RATE_LIMIT_WINDOW_SECONDS", 60),
             limits={
-                "/oms/orders": _env_int("ASTRAEUS_RATE_LIMIT_OMS_ORDERS", 60),
-                "/killswitch": _env_int("ASTRAEUS_RATE_LIMIT_KILLSWITCH", 10),
                 "/agents/runs": _env_int("ASTRAEUS_RATE_LIMIT_AGENTS_RUNS", 20),
                 "/reco/replay": _env_int("ASTRAEUS_RATE_LIMIT_RECO_REPLAY", 5),
             },
@@ -205,8 +201,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         limit = self._limit_for(path)
-        # Bucket per (client, top-level path segment) so /oms/orders/{id}
-        # and /oms/orders share the same limiter key.
+        # Bucket per (client, top-level path segment) so /agents/runs/{id}
+        # and /agents/runs share the same limiter key.
         first_segment = path.split("/", 2)[1] if path.startswith("/") and len(path) > 1 else path
         key = f"ratelimit:{self._client_ip(request)}:{first_segment}"
 
