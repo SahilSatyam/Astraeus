@@ -1,8 +1,6 @@
 # Contributing to Astraeus
 
-This is a personal portfolio project (see `IMPLEMENTATION_PLAN.md` operator
-context); external contributions aren't expected today, but the conventions
-below apply if and when they are.
+This is a personal quantitative research and portfolio analysis project; external contributions aren't expected today, but the conventions below apply if and when they are.
 
 ## Workflow
 

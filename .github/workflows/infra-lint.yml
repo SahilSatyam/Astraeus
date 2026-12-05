@@ -1,163 +1,17 @@
-# CI pipeline for Phase 10 infrastructure code.
-# Validates Terraform, Helm charts, and policy checks on every PR.
+# CI security scan (secrets & config scan).
 #
 # All third-party actions are pinned by commit SHA. See SECURITY.md.
 # trivy-action does not publish stable tags; we pin the specific master SHA
 # at the time of the bump and rely on Dependabot to refresh it.
-name: Infrastructure Lint
+name: Security Scan
 
 on:
   pull_request:
-    paths:
-      - "infra/terraform/**"
-      - "apps/*/deploy/chart/**"
-      - "gitops/**"
-      - "infra/k8s/**"
+    branches: [main]
   push:
     branches: [main]
-    paths:
-      - "infra/terraform/**"
-      - "apps/*/deploy/chart/**"
-      - "gitops/**"
-      - "infra/k8s/**"
 
 jobs:
-  terraform-validate:
-    name: Terraform Validate
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        env: [dev, staging, prod]
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-
-      - name: Skip if env dir missing
-        id: check
-        run: |
-          if [ ! -d "infra/terraform/envs/${{ matrix.env }}" ]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        if: steps.check.outputs.skip != 'true'
-        with:
-          terraform_version: "1.7.x"
-
-      - name: Terraform Init (no backend)
-        if: steps.check.outputs.skip != 'true'
-        run: terraform init -backend=false
-        working-directory: infra/terraform/envs/${{ matrix.env }}
-
-      - name: Terraform Validate
-        if: steps.check.outputs.skip != 'true'
-        run: terraform validate
-        working-directory: infra/terraform/envs/${{ matrix.env }}
-
-      - name: TFLint
-        if: steps.check.outputs.skip != 'true'
-        uses: terraform-linters/setup-tflint@b480b8fcdaa6f2c577f8e4fa799e89e756bb7c93 # v6.2.2
-        with:
-          tflint_version: latest
-
-      - name: Run TFLint
-        if: steps.check.outputs.skip != 'true'
-        run: |
-          tflint --init
-          tflint --recursive
-        working-directory: infra/terraform
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-
-  helm-lint:
-    name: Helm Lint & Template
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-
-      - uses: azure/setup-helm@dda3372f752e03dde6b3237bc9431cdc2f7a02a2 # v5.0.0
-        with:
-          version: "v3.14.0"
-
-      - name: Lint all charts
-        run: |
-          shopt -s nullglob
-          charts=(apps/*/deploy/chart)
-          if [ ${#charts[@]} -eq 0 ]; then
-            echo "No Helm charts found — skipping."
-            exit 0
-          fi
-          for chart in "${charts[@]}"; do
-            echo "==> Linting $chart"
-            helm lint "$chart" --strict
-          done
-
-      - name: Template all charts (dry-run)
-        run: |
-          shopt -s nullglob
-          charts=(apps/*/deploy/chart)
-          [ ${#charts[@]} -eq 0 ] && exit 0
-          for chart in "${charts[@]}"; do
-            echo "==> Templating $chart"
-            helm template test "$chart" > /dev/null
-          done
-
-      - name: Install kubeconform
-        run: |
-          curl -sL https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz | tar xz
-          sudo mv kubeconform /usr/local/bin/
-
-      - name: Validate K8s schemas
-        run: |
-          shopt -s nullglob
-          charts=(apps/*/deploy/chart)
-          [ ${#charts[@]} -eq 0 ] && exit 0
-          for chart in "${charts[@]}"; do
-            echo "==> Validating $chart against K8s schemas"
-            helm template test "$chart" | kubeconform -strict -summary \
-              -schema-location default \
-              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
-              || true  # CRDs may not have schemas; warn but don't fail
-          done
-
-  policy-checks:
-    name: Policy Checks (no latest tag)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-
-      - name: Check for 'latest' tag in charts
-        run: |
-          shopt -s nullglob
-          files=(apps/*/deploy/chart/values.yaml)
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "No chart values found — skipping."
-            exit 0
-          fi
-          if grep -r 'tag:.*latest' "${files[@]}"; then
-            echo "ERROR: 'latest' tag found in Helm values. Use explicit tags or digests."
-            exit 1
-          fi
-          echo "OK: No 'latest' tags found."
-
-      - name: Check for secrets in manifests
-        run: |
-          shopt -s nullglob
-          dirs=()
-          [ -d "apps" ] && dirs+=(apps/*/deploy/chart/)
-          [ -d "gitops" ] && dirs+=(gitops/)
-          [ -d "infra/k8s" ] && dirs+=(infra/k8s/)
-          if [ ${#dirs[@]} -eq 0 ]; then
-            echo "No manifest directories found — skipping."
-            exit 0
-          fi
-          if grep -rE '(password|secret|api_key|token)\s*[:=]\s*["\x27][^{]' \
-            "${dirs[@]}" \
-            --include="*.yaml" --include="*.yml" | grep -v '#'; then
-            echo "ERROR: Potential hardcoded secrets found in manifests."
-            exit 1
-          fi
-          echo "OK: No hardcoded secrets detected."
-
   security-scan:
     name: Security Scan
     runs-on: ubuntu-latest

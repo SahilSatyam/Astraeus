@@ -5,7 +5,6 @@ COMPOSE := docker compose -f infra/docker/compose.yml -f infra/docker/compose.ov
 .PHONY: help bootstrap dev down stop clean logs ps fmt lint typecheck test test-int \
         migrate downgrade revision build smoke env-lint precommit-install backup \
         prod prod-logs prod-down backfill backfill-universe replay \
-        dev-k8s k8s-down k8s-clean helm-lint helm-template tf-validate tf-plan \
         load-test generate-client
 
 help:  ## Show this help.
@@ -104,40 +103,6 @@ prod-logs:  ## Tail production logs.
 
 prod-down:  ## Stop production stack.
 	docker compose -f infra/docker/compose.prod.yml down
-
-# ─── Phase 10: Kubernetes / Production Hardening ─────────────────────────────
-
-dev-k8s:  ## Spin up full local stack on kind (requires kind, helm, kubectl).
-	bash infra/kind/bootstrap.sh
-
-k8s-down:  ## Delete the local kind cluster.
-	kind delete cluster --name astraeus-local
-
-k8s-clean: k8s-down  ## Delete cluster and prune docker resources.
-	docker system prune -f
-
-helm-lint:  ## Lint all Helm charts.
-	@for chart in apps/*/deploy/chart; do \
-	  echo "==> Linting $$chart"; \
-	  helm lint "$$chart" --strict || exit 1; \
-	done
-
-helm-template:  ## Render all Helm charts (dry-run validation).
-	@for chart in apps/*/deploy/chart; do \
-	  echo "==> Templating $$chart"; \
-	  helm template test "$$chart" > /dev/null || exit 1; \
-	done
-
-tf-validate:  ## Validate all Terraform modules.
-	@for env in infra/terraform/envs/*/; do \
-	  echo "==> Validating $$env"; \
-	  terraform -chdir="$$env" init -backend=false > /dev/null 2>&1; \
-	  terraform -chdir="$$env" validate || exit 1; \
-	done
-
-tf-plan:  ## Run terraform plan against dev (requires AWS creds).
-	terraform -chdir=infra/terraform/envs/dev init
-	terraform -chdir=infra/terraform/envs/dev plan
 
 load-test:  ## Run load test against local API: make load-test [DURATION=30] [CONCURRENCY=10]
 	uv run python scripts/load-test.py \

@@ -233,7 +233,6 @@ class WorkflowOrchestrator:
     def _create_agent(self, agent_name: str) -> Any:
         """Create an agent instance by name."""
         from astraeus_agent_runtime.agents.compliance import ComplianceAgent
-        from astraeus_agent_runtime.agents.execution import ExecutionAgent
         from astraeus_agent_runtime.agents.portfolio import PortfolioAgent
         from astraeus_agent_runtime.agents.research import ResearchAgent
         from astraeus_agent_runtime.agents.risk import RiskAgent
@@ -246,7 +245,6 @@ class WorkflowOrchestrator:
             "strategy": StrategyAgent,
             "risk": RiskAgent,
             "portfolio": PortfolioAgent,
-            "execution": ExecutionAgent,
             "compliance": ComplianceAgent,
         }
 
@@ -274,7 +272,6 @@ class WorkflowOrchestrator:
             "strategy_output",
             "risk_output",
             "portfolio_output",
-            "execution_output",
             "compliance_output",
         ):
             value = state.get(key)  # type: ignore[literal-required]

@@ -9,8 +9,6 @@ from __future__ import annotations
 
 from typing import NewType
 
-AccountId = NewType("AccountId", str)
-OrderId = NewType("OrderId", str)
 RunId = NewType("RunId", str)
 StrategyId = NewType("StrategyId", str)
 Symbol = NewType("Symbol", str)

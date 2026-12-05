@@ -1,4 +1,4 @@
-from astraeus_domain.ids import AccountId, OrderId, Symbol
+from astraeus_domain.ids import RunId, StrategyId, Symbol
 
 
 def test_typed_ids_are_strings_at_runtime() -> None:
@@ -9,8 +9,8 @@ def test_typed_ids_are_strings_at_runtime() -> None:
 
 def test_typed_ids_are_distinct_to_type_checker() -> None:
     # At runtime NewType is identity; this test mainly documents intent.
-    # mypy --strict catches mixing AccountId where OrderId is expected
+    # mypy --strict catches mixing StrategyId where RunId is expected
     # (string-equality check is fine at runtime even though the types differ).
-    acct: str = AccountId("acct_1")
-    order: str = OrderId("ord_1")
-    assert acct != order
+    strat: str = StrategyId("strat_1")
+    run: str = RunId("run_1")
+    assert strat != run

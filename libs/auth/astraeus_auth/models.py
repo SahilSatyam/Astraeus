@@ -18,47 +18,36 @@ class Role(StrEnum):
 # Permission matrix — what each role can do
 ROLE_PERMISSIONS: dict[Role, set[str]] = {
     Role.VIEWER: {
-        "read:positions",
-        "read:orders",
         "read:market_data",
         "read:features",
+        "read:analytics",
     },
     Role.ANALYST: {
-        "read:positions",
-        "read:orders",
         "read:market_data",
         "read:features",
-        "read:pnl",
+        "read:analytics",
         "write:recommendations",
         "write:agents",
         "approve:recommendations",
     },
     Role.OPERATOR: {
-        "read:positions",
-        "read:orders",
         "read:market_data",
         "read:features",
-        "read:pnl",
+        "read:analytics",
         "write:recommendations",
         "write:agents",
         "approve:recommendations",
-        "write:orders",
-        "write:kill_switch",
         "write:strategies",
         "admin:all",
     },
     Role.SERVICE: {
         # Service accounts can do everything — they're internal
-        "read:positions",
-        "read:orders",
         "read:market_data",
         "read:features",
-        "read:pnl",
+        "read:analytics",
         "write:recommendations",
         "write:agents",
         "approve:recommendations",
-        "write:orders",
-        "write:kill_switch",
         "write:strategies",
         "admin:all",
     },
@@ -80,14 +69,6 @@ class Principal:
     def has_permission(self, permission: str) -> bool:
         """Check if this principal has a specific permission."""
         return permission in self.permissions or "admin:all" in self.permissions
-
-    def can_trade(self) -> bool:
-        """Shorthand: can this principal submit/cancel orders?"""
-        return self.has_permission("write:orders")
-
-    def can_arm_kill_switch(self) -> bool:
-        """Shorthand: can this principal arm/disarm the kill switch?"""
-        return self.has_permission("write:kill_switch")
 
     @classmethod
     def from_role(cls, subject: str, role: Role) -> Principal:

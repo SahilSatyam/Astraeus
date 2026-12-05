@@ -68,14 +68,6 @@ updates:
       - "docker"
 
   - package-ecosystem: "docker"
-    directory: "/apps/oms"
-    schedule:
-      interval: "monthly"
-    labels:
-      - "dependencies"
-      - "docker"
-
-  - package-ecosystem: "docker"
     directory: "/apps/workers"
     schedule:
       interval: "monthly"
@@ -90,12 +82,3 @@ updates:
     labels:
       - "dependencies"
       - "docker"
-
-  # Terraform providers
-  - package-ecosystem: "terraform"
-    directory: "/infra/terraform/envs/prod"
-    schedule:
-      interval: "monthly"
-    labels:
-      - "dependencies"
-      - "terraform"

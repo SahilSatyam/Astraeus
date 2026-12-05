@@ -18,7 +18,6 @@ flowchart TD
     D --> D1{Error code?}
     D1 -->|500| D2[Check logs, traces, DB connectivity]
     D1 -->|429| D3[Rate limited - check limits]
-    D1 -->|423| D4[Kill switch armed]
     D1 -->|503| D5[Dependency unavailable]
 
     E --> E1{Where?}

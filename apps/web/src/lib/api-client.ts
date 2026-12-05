@@ -71,41 +71,6 @@ export const agents = {
   getTrace: (runId: string) => request<AgentTrace>(`/agents/runs/${runId}/trace`),
 };
 
-// --- OMS / Trading ---
-export const oms = {
-  submitOrder: (body: SubmitOrderRequest) =>
-    request<OrderResponse>('/oms/orders', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
-  cancelOrder: (orderId: string) =>
-    request<OrderResponse>(`/oms/orders/${orderId}/cancel`, { method: 'POST' }),
-  getOrder: (orderId: string) => request<OrderResponse>(`/oms/orders/${orderId}`),
-  getOrders: (params?: { account_id?: string; strategy_id?: string }) => {
-    const qs = new URLSearchParams(params as Record<string, string>).toString();
-    return request<OrderResponse[]>(`/oms/orders?${qs}`);
-  },
-  getPositions: (accountId: string) =>
-    request<Position[]>(`/position/${accountId}`),
-};
-
-// --- Kill Switch ---
-export const killSwitch = {
-  arm: (scope: string, body: { reason: string }) =>
-    request<void>(`/killswitch/${scope}/arm`, {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
-  disarm: (scope: string) =>
-    request<void>(`/killswitch/${scope}/disarm`, { method: 'POST' }),
-};
-
-// --- Reconciliation ---
-export const recon = {
-  getDrift: (since?: string) =>
-    request<ReconDrift[]>(`/recon/drift${since ? `?since=${since}` : ''}`),
-};
-
 // --- HITL ---
 export const hitl = {
   getPending: () => request<HitlItem[]>('/hitl/items?status=pending'),
@@ -211,50 +176,6 @@ export interface AgentStep {
   status: string;
   duration_ms: number;
   cost_usd: number;
-}
-
-export interface SubmitOrderRequest {
-  client_order_id: string;
-  account_id: string;
-  strategy_id: string;
-  rec_id?: string;
-  decision_id?: string;
-  symbol: string;
-  side: 'buy' | 'sell';
-  qty: string;
-  order_type: 'market' | 'limit';
-  limit_price?: string;
-  tif: 'DAY' | 'GTC';
-}
-
-export interface OrderResponse {
-  order_id: string;
-  client_order_id: string;
-  symbol: string;
-  side: string;
-  qty: string;
-  state: string;
-  broker_order_id: string | null;
-  created_at: string;
-}
-
-export interface Position {
-  account_id: string;
-  symbol: string;
-  qty: string;
-  avg_cost: string;
-  market_value?: string;
-  unrealized_pnl?: string;
-}
-
-export interface ReconDrift {
-  diff_id: string;
-  account_id: string;
-  kind: string;
-  local_repr: Record<string, unknown> | null;
-  broker_repr: Record<string, unknown> | null;
-  detected_at: string;
-  resolved_at: string | null;
 }
 
 export interface HitlItem {

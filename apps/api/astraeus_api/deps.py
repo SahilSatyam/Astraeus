@@ -12,7 +12,6 @@ from collections.abc import AsyncIterator
 from typing import Annotated
 
 from astraeus_auth import Principal, get_current_user, require_role
-from astraeus_auth.dependencies import require_kill_switch_permission, require_trading_permission
 from astraeus_auth.models import Role
 from astraeus_config import Settings
 from astraeus_db import get_session
@@ -50,7 +49,5 @@ __all__ = [
     "get_current_user",
     "get_db_session",
     "get_settings",
-    "require_kill_switch_permission",
     "require_role",
-    "require_trading_permission",
 ]

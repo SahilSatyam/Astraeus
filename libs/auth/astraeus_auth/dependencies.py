@@ -100,8 +100,8 @@ def require_role(
     """Dependency factory: require the user to have one of the specified roles.
 
     Usage:
-        @router.post("/orders")
-        async def submit_order(
+        @router.post("/strategies")
+        async def create_strategy(
             user: Annotated[Principal, Depends(require_role(Role.OPERATOR, Role.SERVICE))],
         ):
             ...
@@ -126,43 +126,3 @@ def require_role(
         return user
 
     return _check_role
-
-
-def require_trading_permission(
-    user: Principal = Depends(get_current_user),
-) -> Principal:
-    """Dependency: require trading permission (write:orders).
-
-    Use on all OMS order endpoints.
-    """
-    if not user.can_trade():
-        logger.warning(
-            "auth.trading_denied",
-            subject=user.subject,
-            role=user.role.value,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Trading permission required. Only operators can submit orders.",
-        )
-    return user
-
-
-def require_kill_switch_permission(
-    user: Principal = Depends(get_current_user),
-) -> Principal:
-    """Dependency: require kill-switch permission.
-
-    Use on kill-switch arm/disarm endpoints.
-    """
-    if not user.can_arm_kill_switch():
-        logger.warning(
-            "auth.kill_switch_denied",
-            subject=user.subject,
-            role=user.role.value,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Kill-switch permission required. Only operators can arm/disarm.",
-        )
-    return user

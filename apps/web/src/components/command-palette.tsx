@@ -16,7 +16,7 @@ interface CommandItem {
 
 /**
  * Command palette (⌘K / Ctrl+K).
- * Covers 90% of routine operator actions: navigation, kill-switch, account switch.
+ * Covers routine research & analysis actions: navigation and pipeline replay.
  */
 export function CommandPalette() {
   const router = useRouter();
@@ -46,16 +46,12 @@ export function CommandPalette() {
   const commands: CommandItem[] = [
     // Navigation
     { id: 'nav-portfolio', label: 'Go to Portfolio', shortcut: 'g p', action: () => navigate('/portfolio/holdings'), group: 'Navigation' },
-    { id: 'nav-trading', label: 'Go to Trading', shortcut: 'g t', action: () => navigate('/trading/orders'), group: 'Navigation' },
     { id: 'nav-recommendations', label: 'Go to Recommendations', shortcut: 'g r', action: () => navigate('/recommendations/approve'), group: 'Navigation' },
     { id: 'nav-copilot', label: 'Go to AI Copilot', shortcut: 'g c', action: () => navigate('/research/copilot'), group: 'Navigation' },
     { id: 'nav-data-health', label: 'Go to Data Health', shortcut: 'g d', action: () => navigate('/research/data-health'), group: 'Navigation' },
     { id: 'nav-backtests', label: 'Go to Backtests', shortcut: 'g b', action: () => navigate('/quant/backtests'), group: 'Navigation' },
-    { id: 'nav-kill-switch', label: 'Go to Kill Switch', shortcut: 'g k', action: () => navigate('/operator/kill-switch'), group: 'Navigation' },
-    { id: 'nav-recon', label: 'Go to Reconciliation', shortcut: 'g n', action: () => navigate('/operator/recon'), group: 'Navigation' },
 
     // Actions
-    { id: 'action-kill-global', label: 'Arm Global Kill Switch', action: () => navigate('/operator/kill-switch'), group: 'Actions' },
     { id: 'action-replay', label: 'Trigger Pipeline Replay', action: () => navigate('/recommendations/approve'), group: 'Actions' },
   ];
 

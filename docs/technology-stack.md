@@ -27,7 +27,7 @@
 
 | Package | Purpose | How Used |
 |---------|---------|----------|
-| `fastapi` | Web framework | API and OMS service HTTP layer |
+| `fastapi` | Web framework | API service HTTP layer |
 | `uvicorn` | ASGI server | Production server with proxy headers |
 | `pydantic` + `pydantic-settings` | Validation + config | All DTOs, settings, request/response models |
 | `sqlalchemy[asyncio]` | ORM | Async database access, model definitions |
@@ -70,15 +70,14 @@
 | `optuna` | Hyperparameter tuning | Strategy parameter optimization |
 | `mlflow` | Experiment tracking | Model registry, metric logging |
 
-### Market Data & Trading
+### Market Data (Analysis-Only)
 
 | Package | Purpose | How Used |
 |---------|---------|----------|
 | `yfinance` | Yahoo Finance | Free historical data backfill |
 | `exchange-calendars` | Trading calendars | Gap detection, market hours |
-| `alpaca-py` | Alpaca broker | Order execution, position queries |
-| `ib_insync` | Interactive Brokers | IBKR adapter (planned) |
-| `websockets` | WebSocket client | Alpaca streaming connection |
+| `alpaca-py` | Alpaca market data | Historical bars and WebSocket data feeds (read-only) |
+| `websockets` | WebSocket client | Market data streaming connection |
 
 ### Alternative Data
 
@@ -158,11 +157,8 @@
 |------|---------|
 | GitHub Actions | CI/CD pipeline |
 | GHCR (GitHub Container Registry) | Docker image hosting |
-| Terraform | Infrastructure as Code (planned) |
-| Helm | Kubernetes charts (planned) |
 | gitleaks | Secret scanning |
 | Trivy | Security scanning |
-| kubeconform | K8s manifest validation |
 
 ## Package Management
 

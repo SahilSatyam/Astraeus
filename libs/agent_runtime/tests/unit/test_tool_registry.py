@@ -54,13 +54,6 @@ class TestAllowlistEnforcement:
         assert "get_portfolio_state" in allowed
         assert "search_news" not in allowed
 
-    def test_execution_agent_has_no_order_tools(self) -> None:
-        """Critical: execution agent must NEVER have order tools."""
-        allowed = AGENT_TOOL_ALLOWLISTS["execution"]
-        assert "place_order" not in allowed
-        assert "cancel_order" not in allowed
-        assert "modify_order" not in allowed
-
     def test_compliance_agent_tools(self) -> None:
         allowed = AGENT_TOOL_ALLOWLISTS["compliance"]
         assert "lookup_restricted_list" in allowed

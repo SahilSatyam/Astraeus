@@ -2,16 +2,19 @@
 
 ## Executive Summary
 
-Astraeus is an institutional-grade AI-powered quantitative trading and research platform. It combines real-time market data ingestion, NLP-driven alternative data analysis, portfolio optimization, order management, and an AI copilot into a single deployable stack.
+Astraeus is an AI-powered quantitative market research and portfolio analysis platform. It combines historical and streaming market data ingestion, point-in-time feature engineering, NLP-driven alternative data analysis, strategy backtesting, portfolio optimization and risk analytics, and an AI research copilot into a single deployable stack.
 
-**Business Problem:** Provide a solo engineer or small team with the same quantitative research and trading infrastructure that institutional hedge funds use — at a fraction of the cost (~$30/month on a single VPS).
+> **Scope note (2026-12-05):** Astraeus is strictly an **analysis-only platform** — it does not submit orders or perform live/paper trading.
+
+**Business Problem:** Provide a solo researcher or small team with institutional-grade quantitative research, backtesting, and portfolio risk analytics — at a fraction of the cost (~$30–87/month on a single VPS).
 
 **Key Goals:**
-- Real-time market data ingestion and streaming
-- AI-assisted trade research and recommendations
-- Automated portfolio construction with risk management
-- Event-sourced order management with pre-trade risk checks
-- Full observability and auditability
+- Historical and real-time market data ingestion with gap detection and lineage
+- Point-in-time (PIT) feature engineering free of lookahead bias
+- Strategy backtesting with realistic fill and transaction-cost models
+- AI-assisted research theses and analytical recommendations (RAG + multi-agent)
+- Portfolio optimization, regime detection, and risk analytics (VaR, CVaR, stress tests, factor attribution)
+- Full observability and reproducibility
 
 ## Non-Functional Requirements
 
@@ -23,15 +26,15 @@ Astraeus is an institutional-grade AI-powered quantitative trading and research 
 | Data Freshness | Real-time streaming (sub-second), batch nightly |
 | Security | JWT auth, RBAC, secrets validation, rate limiting |
 | Observability | Structured logging, distributed tracing, metrics |
-| Cost | < $30/month infrastructure |
+| Cost | ~$30–87/month on a single VPS (plus optional LLM/data API usage) |
 
 ## Architectural Principles
 
-1. **Monorepo with workspace isolation** — All 22 Python libraries and 5 apps share a single lockfile but maintain strict import boundaries.
+1. **Monorepo with workspace isolation** — All 19 Python libraries and 3 apps share a single lockfile and maintain strict import boundaries.
 2. **Event-driven where it matters** — Outbox pattern for reliable event publishing; Redis Streams for inter-service communication.
 3. **Fail-fast on misconfiguration** — Services refuse to boot in staging/prod with default development secrets.
 4. **Point-in-time correctness** — All financial data uses bitemporal modeling (event_ts + knowledge_ts) to prevent lookahead bias.
-5. **Defense in depth** — Rate limiting, pre-trade risk checks, circuit breakers, kill switches, and reconciliation loops.
+5. **Defense in depth** — Rate limiting, JWT/RBAC enforcement, prompt-injection isolation, and output validation.
 6. **Observability by default** — Every request gets a trace_id, request_id, and structured log context.
 
 ## Design Decisions and Trade-offs
@@ -53,9 +56,9 @@ Astraeus is an institutional-grade AI-powered quantitative trading and research 
 C4Context
     title Astraeus System Context
 
-    Person(user, "Trader/Analyst", "Uses web UI and API")
-    System(astraeus, "Astraeus Platform", "AI-powered quant trading platform")
-    System_Ext(alpaca, "Alpaca", "Broker API (orders, positions, streaming)")
+    Person(user, "Researcher/Analyst", "Uses web UI and API")
+    System(astraeus, "Astraeus Platform", "AI-powered quant research & portfolio analysis platform")
+    System_Ext(alpaca, "Alpaca Data", "Market data streaming & historical bars (read-only)")
     System_Ext(polygon, "Polygon.io", "Historical market data")
     System_Ext(yahoo, "Yahoo Finance", "Free historical data")
     System_Ext(fred, "FRED", "Economic indicators")
@@ -90,10 +93,8 @@ C4Container
     }
 
     Container_Boundary(backend, "Backend Services") {
-        Container(api, "API Service", "FastAPI, Python 3.14", "Main CRUD, AI copilot, recommendations")
-        Container(oms, "OMS Service", "FastAPI, Python 3.14", "Order management, risk checks, kill switch")
-        Container(workers, "Workers", "Python 3.14, asyncio", "Streaming, outbox relay, nightly batch")
-        Container(recon, "Recon Worker", "Python 3.14", "5-second reconciliation loop")
+        Container(api, "API Service", "FastAPI, Python 3.14", "Main CRUD, analytics, AI copilot, recommendations")
+        Container(workers, "Workers", "Python 3.14, asyncio", "Streaming, outbox relay, nightly & NLP batch")
     }
 
     Container_Boundary(data, "Data Layer") {
@@ -111,16 +112,12 @@ C4Container
     Rel(user, caddy, "HTTPS")
     Rel(caddy, web, "/")
     Rel(caddy, api, "/api/*, /ws/*")
-    Rel(caddy, oms, "/oms/*")
     Rel(web, api, "REST/WS")
     Rel(api, postgres, "asyncpg")
     Rel(api, redis, "redis-py")
     Rel(api, minio, "S3 API")
-    Rel(oms, postgres, "asyncpg")
-    Rel(oms, redis, "redis-py")
     Rel(workers, postgres, "asyncpg")
     Rel(workers, redis, "Streams")
-    Rel(recon, postgres, "asyncpg")
     Rel(api, jaeger, "OTLP/gRPC")
     Rel(prometheus, api, "scrape /metrics")
     Rel(grafana, prometheus, "PromQL")
@@ -207,10 +204,10 @@ flowchart LR
     end
 
     subgraph Output
-        P[Portfolio Optimizer]
+        P[Portfolio Optimizer & Risk]
         Q[Recommender]
-        R[AI Copilot]
-        S[OMS]
+        R[AI Research Copilot]
+        S[Research UI & Reports]
     end
 
     A --> G --> J
@@ -225,37 +222,5 @@ flowchart LR
     N --> P --> S
     N --> Q --> R
     J --> R
-```
-
-## Order Lifecycle (Event Sourcing)
-
-```mermaid
-stateDiagram-v2
-    [*] --> pending_new: submit_order()
-    pending_new --> submitted: broker_ack
-    pending_new --> rejected: risk_check_fail
-    submitted --> partially_filled: partial_fill
-    submitted --> filled: full_fill
-    submitted --> pending_cancel: cancel_request
-    partially_filled --> filled: remaining_fill
-    partially_filled --> pending_cancel: cancel_request
-    pending_cancel --> cancelled: cancel_ack
-    pending_cancel --> filled: fill_before_cancel
-    filled --> [*]
-    cancelled --> [*]
-    rejected --> [*]
-```
-
-## Kill Switch Flow
-
-```mermaid
-flowchart TD
-    A[Order Request] --> B{Kill Switch Armed?}
-    B -->|No| C{Pre-Trade Risk Check}
-    B -->|Yes| D[423 Locked - Kill Switch Active]
-    C -->|Pass| E[Submit to Broker]
-    C -->|Fail| F[Reject Order]
-    E --> G[Event Sourced State Machine]
-    G --> H[Position Update]
-    H --> I[Reconciliation Loop]
+    R --> S
 ```
