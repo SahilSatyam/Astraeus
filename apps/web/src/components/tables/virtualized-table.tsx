@@ -1,20 +1,32 @@
 'use client';
 
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import {
-  useReactTable,
-  getCoreRowModel,
-  getSortedRowModel,
+  useTable,
+  tableFeatures,
+  rowSortingFeature,
+  columnSizingFeature,
+  columnVisibilityFeature,
+  createSortedRowModel,
+  sortFns,
   flexRender,
   type ColumnDef,
+  type RowData,
   type SortingState,
 } from '@tanstack/react-table';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { useState } from 'react';
 
-interface VirtualizedTableProps<T> {
+const tableConfigFeatures = tableFeatures({
+  rowSortingFeature,
+  columnSizingFeature,
+  columnVisibilityFeature,
+  sortedRowModel: createSortedRowModel(),
+  sortFns,
+});
+
+interface VirtualizedTableProps<T extends RowData> {
   data: T[];
-  columns: ColumnDef<T, unknown>[];
+  columns: ColumnDef<typeof tableConfigFeatures, T, unknown>[];
   rowHeight?: number;
   className?: string;
   onRowClick?: (row: T) => void;
@@ -27,7 +39,7 @@ interface VirtualizedTableProps<T> {
  * Uses TanStack Table for column logic + TanStack Virtual for windowing.
  * Sticky header, sortable columns, keyboard-navigable.
  */
-export function VirtualizedTable<T>({
+export function VirtualizedTable<T extends RowData>({
   data,
   columns,
   rowHeight = 28,
@@ -39,13 +51,12 @@ export function VirtualizedTable<T>({
   const [sorting, setSorting] = useState<SortingState>([]);
   const parentRef = useRef<HTMLDivElement>(null);
 
-  const table = useReactTable({
+  const table = useTable({
+    features: tableConfigFeatures,
     data,
     columns,
     state: { sorting },
     onSortingChange: setSorting,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
     getRowId: getRowId as ((row: T) => string) | undefined,
   });
 
