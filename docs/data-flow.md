@@ -7,7 +7,7 @@ Astraeus processes data through several distinct flows:
 2. **Batch ingestion** — Historical backfill and nightly jobs
 3. **Event-driven** — Outbox pattern for reliable inter-service communication
 4. **NLP pipeline** — Document ingestion → chunking → embedding → indexing
-5. **Portfolio pipeline** — Signals → optimization → risk check → execution
+5. **Portfolio analysis pipeline** — Signals → optimization → risk validation → target portfolio & attribution reports (analysis-only)
 
 ## Real-Time Market Data Flow
 
@@ -138,9 +138,9 @@ sequenceDiagram
     participant RegimeDetector
     participant Strategy
     participant Optimizer
-    participant RiskGateway
+    participant RiskAnalytics
     participant DB
-    participant OMS
+    participant ResearchUI
 
     Scheduler->>FeatureStore: Materialize features (PIT)
     FeatureStore->>RegimeDetector: Current regime?
@@ -148,66 +148,18 @@ sequenceDiagram
     Strategy->>Strategy: Generate signals
     Strategy->>Optimizer: signals + constraints
     Optimizer->>Optimizer: cvxpy solve (min variance / max Sharpe)
-    Optimizer->>RiskGateway: Proposed portfolio
-    RiskGateway->>RiskGateway: Check VaR, exposure, concentration
+    Optimizer->>RiskAnalytics: Proposed portfolio
+    RiskAnalytics->>RiskAnalytics: Check VaR, exposure, concentration
     alt Risk Passed
-        RiskGateway->>DB: INSERT target_portfolio (status=passed)
-        RiskGateway->>DB: INSERT risk_report
-        DB->>OMS: Generate orders (target vs current)
+        RiskAnalytics->>DB: INSERT target_portfolio (status=passed)
+        RiskAnalytics->>DB: INSERT risk_report
+        DB-->>ResearchUI: Publish target portfolio & attribution
     else Risk Failed (fallback)
-        RiskGateway->>Optimizer: Apply fallback constraints
+        RiskAnalytics->>Optimizer: Apply fallback constraints
         Optimizer->>DB: INSERT target_portfolio (status=fallback_applied)
     else Risk Rejected
-        RiskGateway->>DB: INSERT risk_rejection
-        Note over RiskGateway: No orders generated
-    end
-```
-
-## Order Execution Flow
-
-```mermaid
-sequenceDiagram
-    participant Client
-    participant OMS API
-    participant RiskGateway
-    participant KillSwitch
-    participant StateMachine
-    participant Broker (Alpaca)
-    participant DB
-    participant ReconWorker
-
-    Client->>OMS API: POST /oms/orders
-    OMS API->>KillSwitch: Is armed?
-    alt Kill Switch Armed
-        OMS API-->>Client: 423 Locked
-    end
-    OMS API->>RiskGateway: Pre-trade checks
-    RiskGateway->>RiskGateway: ExposureCap + PositionLimit + DailyLoss + AIConfidence
-    alt Risk Check Failed
-        OMS API-->>Client: 422 Risk Rejection
-    end
-    OMS API->>StateMachine: Create order (pending_new)
-    OMS API->>DB: INSERT order_t + order_event
-    OMS API->>Broker (Alpaca): Submit order
-    Broker (Alpaca)-->>OMS API: broker_order_id
-    OMS API->>StateMachine: Transition → submitted
-    OMS API->>DB: INSERT order_event (submitted)
-    OMS API-->>Client: 201 Created
-
-    loop Fill events
-        Broker (Alpaca)->>OMS API: Fill notification
-        OMS API->>StateMachine: Transition → partially_filled/filled
-        OMS API->>DB: INSERT fill + order_event
-        OMS API->>DB: UPDATE position
-    end
-
-    loop Every 5 seconds
-        ReconWorker->>Broker (Alpaca): GET positions
-        ReconWorker->>DB: SELECT positions
-        ReconWorker->>ReconWorker: Compare
-        alt Drift detected
-            ReconWorker->>DB: INSERT reconciliation_diff
-        end
+        RiskAnalytics->>DB: INSERT risk_rejection
+        Note over RiskAnalytics: Rejection logged for analysis review
     end
 ```
 

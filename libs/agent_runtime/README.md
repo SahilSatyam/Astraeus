@@ -69,7 +69,7 @@ All outputs are Pydantic models with `schema_version` field. Breaking changes
 bump the version (v1 → v2). Phase 7 and Phase 9 declare which versions they accept.
 
 Key schemas: `ResearchOutput`, `SentimentNarrative`, `StrategyOutput`,
-`RiskAssessment`, `ExecutionAdvice`, `PortfolioCommentary`, `ComplianceResult`,
+`RiskAssessment`, `PortfolioCommentary`, `ComplianceResult`,
 `TradeThesisOutput`, `DailyBriefOutput`.
 
 ## Guardrails

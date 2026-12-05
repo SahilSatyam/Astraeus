@@ -58,7 +58,7 @@ updates:
       - "dependencies"
       - "ci"
 
-  # Docker (base images)
+  # Docker (base images — Python pinned to 3.14 per pyproject.toml)
   - package-ecosystem: "docker"
     directory: "/apps/api"
     schedule:
@@ -66,14 +66,9 @@ updates:
     labels:
       - "dependencies"
       - "docker"
-
-  - package-ecosystem: "docker"
-    directory: "/apps/oms"
-    schedule:
-      interval: "monthly"
-    labels:
-      - "dependencies"
-      - "docker"
+    ignore:
+      - dependency-name: "python"
+        versions: [">= 3.15"]
 
   - package-ecosystem: "docker"
     directory: "/apps/workers"
@@ -82,6 +77,9 @@ updates:
     labels:
       - "dependencies"
       - "docker"
+    ignore:
+      - dependency-name: "python"
+        versions: [">= 3.15"]
 
   - package-ecosystem: "docker"
     directory: "/apps/web"
@@ -90,12 +88,3 @@ updates:
     labels:
       - "dependencies"
       - "docker"
-
-  # Terraform providers
-  - package-ecosystem: "terraform"
-    directory: "/infra/terraform/envs/prod"
-    schedule:
-      interval: "monthly"
-    labels:
-      - "dependencies"
-      - "terraform"

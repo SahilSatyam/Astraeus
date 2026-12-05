@@ -1,1 +1,0 @@
-"""Astraeus Order Management System."""

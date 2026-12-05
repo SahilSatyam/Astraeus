@@ -53,49 +53,7 @@ flowchart TD
 
 ---
 
-### 2. OMS Service (`apps/oms`)
-
-**Purpose:** Order Management System — handles order submission, cancellation, state tracking, and kill switch management.
-
-**Responsibilities:**
-- Idempotent order submission (dedup on `client_order_id`)
-- Event-sourced order state machine
-- Pre-trade risk gateway (exposure caps, position limits, daily loss, AI confidence)
-- Kill switch management (arm/disarm per scope)
-- Position tracking
-- Reconciliation diff detection
-
-**Dependencies:**
-- PostgreSQL (order_t, order_event, fill, position tables)
-- Redis (kill switch state cache, rate limiting)
-- Broker adapters (`astraeus-brokers`)
-
-**Public Interfaces:**
-- `POST /oms/orders` — Submit order (idempotent, requires trading permission)
-- `POST /oms/orders/{id}/cancel` — Cancel order
-- `GET /oms/orders/{id}` — Get order details
-- `GET /oms/orders` — List orders (filterable)
-- `POST /killswitch/arm` — Arm kill switch
-- `POST /killswitch/disarm` — Disarm kill switch
-- `GET /killswitch/status` — Get kill switch state
-- `GET /positions` — Current positions
-- `GET /recon/diffs` — Reconciliation differences
-
-**Error Handling:**
-- `OrderAlreadyExists` → Returns existing order (idempotent 200)
-- `KillSwitchActive` → 423 Locked
-- `InvalidTransitionError` → 400 Bad Request
-- Risk check failures → 422 with detailed rejection reasons
-
-**Scalability:** Single instance recommended (event ordering guarantees). Can scale reads with replicas.
-
-**Failure Modes:**
-- Broker API timeout → Order stays in `pending_new`, retry on next reconciliation
-- Kill switch Redis unavailable → Fail-closed (reject orders)
-
----
-
-### 3. Workers Service (`apps/workers`)
+### 2. Workers Service (`apps/workers`)
 
 **Purpose:** Background task execution — streaming ingestion, outbox relay, nightly batch jobs.
 
@@ -139,36 +97,16 @@ flowchart TD
 
 ---
 
-### 4. Recon Worker (`apps/recon_worker`)
+### 3. Web Frontend (`apps/web`)
 
-**Purpose:** Continuous reconciliation between local position state and broker-reported positions.
-
-**Responsibilities:**
-- Poll broker positions every 5 seconds
-- Compare against local `position` table
-- Detect and record drifts in `reconciliation_diff`
-- Alert on unresolved differences
-
-**Dependencies:**
-- PostgreSQL (position, reconciliation_diff tables)
-- Broker adapters (Alpaca)
-
-**Failure Modes:**
-- Broker API unavailable → Skip cycle, log warning, retry next interval
-- DB unavailable → Crash and restart (systemd/Docker restart policy)
-
----
-
-### 5. Web Frontend (`apps/web`)
-
-**Purpose:** Next.js 16 single-page application providing the trader/analyst UI.
+**Purpose:** Next.js 16 single-page application providing the quantitative research and portfolio analysis UI.
 
 **Responsibilities:**
-- Portfolio dashboard and visualization
-- Order entry and management
+- Portfolio analytics, exposures, and factor attribution dashboards
+- Strategy backtest comparison and optimization views
 - Market data charts (ECharts, Lightweight Charts)
-- AI copilot chat interface
-- Recommendation review and approval
+- AI research copilot chat interface
+- Analytical recommendation review
 
 **Dependencies:**
 - API Service (REST + WebSocket)
@@ -197,6 +135,7 @@ graph TD
         db[astraeus-db]
         observability[astraeus-observability]
         auth[astraeus-auth]
+        entities[astraeus-entities]
     end
 
     subgraph Market Data
@@ -220,13 +159,6 @@ graph TD
         ensemble[astraeus-ensemble]
     end
 
-    subgraph Trading
-        trading[astraeus-trading]
-        brokers[astraeus-brokers]
-        risk[astraeus-risk]
-        entities[astraeus-entities]
-    end
-
     config --> domain
     db --> config
     observability --> config
@@ -240,20 +172,16 @@ graph TD
     agent_runtime --> rag
     recommender --> features
     portfolio --> features
-    portfolio --> risk
     strategy --> portfolio
     regime --> features
     ensemble --> strategy
-    trading --> domain
-    brokers --> trading
-    risk --> trading
 ```
 
 ### Library Catalog
 
 | Library | Purpose | Key Exports |
 |---------|---------|-------------|
-| `astraeus-domain` | Pure domain types, no IO | `Symbol`, `OrderId`, `AccountId`, `AstraeusError` |
+| `astraeus-domain` | Pure domain types, no IO | `Symbol`, `StrategyId`, `RunId`, `AstraeusError` |
 | `astraeus-contracts` | Shared DTOs and event schemas | `BarEvent`, `HealthResponse`, `PortfolioWeight`, `SignalEvent` |
 | `astraeus-config` | Centralized pydantic-settings | `Settings`, `DatabaseSettings`, `RedisSettings`, `Environment` |
 | `astraeus-db` | SQLAlchemy models + Alembic migrations | `Base`, `get_engine`, `get_sessionmaker`, `dispose_engines` |
@@ -266,12 +194,9 @@ graph TD
 | `astraeus-altdata` | Alternative data ingestion | Reddit, RSS, SEC EDGAR connectors |
 | `astraeus-rag` | RAG retrieval | Hybrid BM25 + vector search with reciprocal rank fusion |
 | `astraeus-agent-runtime` | AI agent framework | Workflow orchestrator, step execution, cost tracking |
-| `astraeus-recommender` | ML recommendations | Trade recommendation pipeline with explainability |
-| `astraeus-portfolio` | Portfolio optimization | Convex optimization (cvxpy), constraint handling |
-| `astraeus-strategy` | Trading strategies | Strategy registry, cost models, signal generation |
+| `astraeus-recommender` | ML recommendations | Analytical recommendation pipeline with explainability |
+| `astraeus-portfolio` | Portfolio optimization & risk | Convex optimization (cvxpy), VaR/CVaR, stress tests, factor attribution |
+| `astraeus-strategy` | Strategy research & backtesting | Strategy registry, fill/cost models, signal generation, PSR/DSR metrics |
 | `astraeus-regime` | Market regime detection | Hidden Markov Models (hmmlearn) |
 | `astraeus-ensemble` | Strategy ensemble | Multi-strategy combination logic |
-| `astraeus-trading` | Order state machine | `OrderStateMachine`, `OrderEvent`, `KillSwitchManager` |
-| `astraeus-brokers` | Broker adapters | `AlpacaAdapter`, `BinancePaperAdapter`, `ExecutionManagementSystem` |
-| `astraeus-risk` | Pre-trade risk | `PreTradeRiskGateway`, `CircuitBreaker`, risk rules |
 | `astraeus-entities` | Business entities | Shared entity definitions |

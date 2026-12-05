@@ -15,7 +15,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  UV_VERSION: "0.6.0"
+  # 0.6.0 only knew CPython 3.14.0a5 and segfaulted pydantic on Linux CI.
+  UV_VERSION: "0.12.17"
   # Coverage floor for the unit suite. Set deliberately low for the first
   # green build; raise it ratchet-style as coverage improves. CI will fail
   # if coverage drops below this number, which is the whole point.
@@ -26,11 +27,11 @@ jobs:
     name: Lint (ruff)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3.2.4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           version: ${{ env.UV_VERSION }}
-      - run: uv python install 3.12
+      - run: uv python install 3.14.7
       - run: uv sync --all-packages --frozen
       - run: uv run ruff check .
       - run: uv run ruff format --check .
@@ -39,11 +40,11 @@ jobs:
     name: Typecheck (mypy strict)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3.2.4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           version: ${{ env.UV_VERSION }}
-      - run: uv python install 3.12
+      - run: uv python install 3.14.7
       - run: uv sync --all-packages --frozen
       - run: uv run mypy apps libs
 
@@ -51,11 +52,11 @@ jobs:
     name: Unit tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3.2.4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           version: ${{ env.UV_VERSION }}
-      - run: uv python install 3.12
+      - run: uv python install 3.14.7
       - run: uv sync --all-packages --frozen
       - run: >
           uv run pytest -m unit
@@ -95,11 +96,11 @@ jobs:
       ASTRAEUS_DB_NAME: astraeus
       ASTRAEUS_REDIS_HOST: localhost
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3.2.4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           version: ${{ env.UV_VERSION }}
-      - run: uv python install 3.12
+      - run: uv python install 3.14.7
       - run: uv sync --all-packages --frozen
       - run: cd libs/db && uv run alembic upgrade head
       - run: cd libs/db && uv run alembic downgrade -1
@@ -107,24 +108,24 @@ jobs:
       - run: uv run pytest -m integration || [ $? -eq 5 ]
 
   import-audit:
-    name: Import isolation (LLM ↔ Broker)
+    name: Import isolation (Analysis-only guard)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3.2.4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           version: ${{ env.UV_VERSION }}
-      - run: uv python install 3.12
+      - run: uv python install 3.14.7
       - run: uv run python scripts/import_audit.py
 
   env-lint:
     name: .env parity
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3.2.4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           version: ${{ env.UV_VERSION }}
-      - run: uv python install 3.12
+      - run: uv python install 3.14.7
       - run: uv sync --all-packages --frozen
       - run: uv run python scripts/env-lint.py

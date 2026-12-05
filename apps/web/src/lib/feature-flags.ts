@@ -14,8 +14,6 @@ export interface FeatureFlags {
   researchTerminal: boolean;
   aiCopilot: boolean;
   recommendations: boolean;
-  trading: boolean;
-  operatorConsole: boolean;
 }
 
 const DEFAULT_FLAGS: FeatureFlags = {
@@ -26,8 +24,6 @@ const DEFAULT_FLAGS: FeatureFlags = {
   researchTerminal: true,
   aiCopilot: true,
   recommendations: true,
-  trading: true,
-  operatorConsole: true,
 };
 
 /**
@@ -45,8 +41,6 @@ export function getFeatureFlags(): FeatureFlags {
       researchTerminal: envFlag('NEXT_PUBLIC_FF_RESEARCH_TERMINAL', true),
       aiCopilot: envFlag('NEXT_PUBLIC_FF_AI_COPILOT', true),
       recommendations: envFlag('NEXT_PUBLIC_FF_RECOMMENDATIONS', true),
-      trading: envFlag('NEXT_PUBLIC_FF_TRADING', true),
-      operatorConsole: envFlag('NEXT_PUBLIC_FF_OPERATOR_CONSOLE', true),
     };
   }
 

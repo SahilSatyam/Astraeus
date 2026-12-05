@@ -4,7 +4,6 @@ Pydantic input/output models, and an invocation policy.
 
 from astraeus_agent_runtime.agents.base import AgentSpec, BaseAgent
 from astraeus_agent_runtime.agents.compliance import ComplianceAgent
-from astraeus_agent_runtime.agents.execution import ExecutionAgent
 from astraeus_agent_runtime.agents.portfolio import PortfolioAgent
 from astraeus_agent_runtime.agents.research import ResearchAgent
 from astraeus_agent_runtime.agents.risk import RiskAgent
@@ -15,7 +14,6 @@ __all__ = [
     "AgentSpec",
     "BaseAgent",
     "ComplianceAgent",
-    "ExecutionAgent",
     "PortfolioAgent",
     "ResearchAgent",
     "RiskAgent",
