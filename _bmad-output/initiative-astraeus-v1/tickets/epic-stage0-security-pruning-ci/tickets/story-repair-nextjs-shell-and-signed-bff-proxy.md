@@ -70,3 +70,4 @@ Verify: Running `npm test`, `npm run lint`, `npx tsc --noEmit`, `npm run build`,
 
 - Assumption: Surviving `E01` web routes are `/`, `/login`, and `/data-health` (reserving `/portfolio` and `/backtests` for `E03`–`E04`), forwarding RFC 7807 `application/problem+json` errors through `/api/proxy/*`.
 - Brownfield pointers for `story-plan`: inspect `apps/web/package.json`, `apps/web/src/app/api/proxy/[...path]/route.ts`, `apps/web/src/app/(recommendations)/`, and `PriceChart` / `StatusBar` components.
+- Story 1.1 now enforces require_iss=True (astraeus), require_aud=True (astraeus-api), and require_exp=True in decode_token; Story 1.2 BFF HS256 JWT minting must include iss, aud, and exp claims.

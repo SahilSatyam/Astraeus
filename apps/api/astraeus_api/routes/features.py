@@ -1,26 +1,23 @@
 """Feature store API routes.
 
 Endpoints:
-- GET  /features          — list registered features (filterable by group, owner)
-- GET  /features/{name}   — get feature definition details
-- POST /features/register — register a new feature definition
+- GET  /features             — list registered features (filterable by group, owner)
+- GET  /features/{name}      — get feature definition details
 - GET  /features/{name}/runs — list materialization runs for a feature
-- POST /features/{name}/backfill — trigger a backfill
 """
 
 from __future__ import annotations
 
-from datetime import date
+from typing import Annotated
 
 from astraeus_domain.exceptions import NotFoundError
-from astraeus_features.dsl import FeatureDefinition
 from astraeus_features.models import MaterializationRun
-from astraeus_features.registry import get_definition, list_features, register
-from fastapi import APIRouter, Query
-from pydantic import BaseModel, Field
+from astraeus_features.registry import get_definition, list_features
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel
 from sqlalchemy import select
 
-from astraeus_api.deps import DbSession
+from astraeus_api.deps import DbSession, Principal, get_current_user
 
 router = APIRouter(prefix="/features", tags=["features"])
 
@@ -62,35 +59,6 @@ class FeatureDetail(BaseModel):
     updated_at: str
 
 
-class RegisterFeatureRequest(BaseModel):
-    name: str = Field(..., description="Unique feature name", max_length=128)
-    group: str = Field(..., description="Feature group", max_length=64)
-    transform_sql: str = Field(
-        ...,
-        description="SQL transform producing (symbol, event_ts, knowledge_ts, value, value_version)",
-    )
-    entity: str = Field(default="symbol", description="Entity type: symbol, universe, macro")
-    dtype: str = Field(default="numeric", description="Value data type")
-    description: str = Field(default="", description="Human-readable description")
-    dependencies: list[str] = Field(default_factory=list, description="Upstream table dependencies")
-    materialization: str = Field(
-        default="incremental", description="incremental, full, or on_demand"
-    )
-    freshness_sla_seconds: int | None = Field(default=None, description="Max staleness in seconds")
-    knowledge_lag_seconds: int = Field(default=0, description="Knowledge lag in seconds")
-    owner: str = Field(default="", description="Owner team or person")
-    tags: list[str] = Field(default_factory=list, description="Searchable tags")
-    code_commit: str | None = Field(default=None, description="Git commit SHA")
-
-
-class RegisterFeatureResponse(BaseModel):
-    name: str
-    group: str
-    definition_hash: str
-    table_name: str
-    status: str
-
-
 class MaterializationRunResponse(BaseModel):
     id: str
     feature_name: str
@@ -105,27 +73,13 @@ class MaterializationRunResponse(BaseModel):
     error: str | None = None
 
 
-class BackfillRequest(BaseModel):
-    start: date = Field(..., description="Start date (inclusive)")
-    end: date = Field(..., description="End date (inclusive)")
-    universe_id: str | None = Field(default=None, description="Universe filter")
-    chunk_size: int = Field(default=30, ge=1, le=365, description="Days per chunk")
-
-
-class BackfillResponse(BaseModel):
-    feature_name: str
-    start: str
-    end: str
-    total_chunks: int
-    status: str
-
-
 # --- Endpoints ---
 
 
 @router.get("", response_model=list[FeatureListItem], summary="List registered features")
 async def list_features_route(
     session: DbSession,
+    user: Annotated[Principal, Depends(get_current_user)],
     group: str | None = Query(default=None, description="Filter by feature group"),
     owner: str | None = Query(default=None, description="Filter by owner"),
 ) -> list[FeatureListItem]:
@@ -154,6 +108,7 @@ async def list_features_route(
 async def get_feature_route(
     name: str,
     session: DbSession,
+    user: Annotated[Principal, Depends(get_current_user)],
 ) -> FeatureDetail:
     """Get full details of a registered feature definition."""
     feature = await get_definition(session, name)
@@ -184,42 +139,6 @@ async def get_feature_route(
     )
 
 
-@router.post("/register", response_model=RegisterFeatureResponse, summary="Register a feature")
-async def register_feature_route(
-    request: RegisterFeatureRequest,
-    session: DbSession,
-) -> RegisterFeatureResponse:
-    """Register a new feature definition (or update if hash changed)."""
-    from datetime import timedelta
-
-    feature_def = FeatureDefinition(
-        name=request.name,
-        group=request.group,
-        transform=request.transform_sql,
-        entity=request.entity,
-        dtype=request.dtype,
-        description=request.description,
-        dependencies=request.dependencies,
-        materialization=request.materialization,
-        freshness_sla=timedelta(seconds=request.freshness_sla_seconds)
-        if request.freshness_sla_seconds
-        else None,
-        knowledge_lag=timedelta(seconds=request.knowledge_lag_seconds),
-        owner=request.owner,
-        tags=request.tags,
-    )
-
-    row = await register(session, feature_def, code_commit=request.code_commit)
-
-    return RegisterFeatureResponse(
-        name=row.name,
-        group=row.group,
-        definition_hash=row.definition_hash,
-        table_name=row.table_name,
-        status="registered",
-    )
-
-
 @router.get(
     "/{name}/runs",
     response_model=list[MaterializationRunResponse],
@@ -228,6 +147,7 @@ async def register_feature_route(
 async def list_runs_route(
     name: str,
     session: DbSession,
+    user: Annotated[Principal, Depends(get_current_user)],
     status: str | None = Query(default=None, description="Filter by status"),
     limit: int = Query(default=20, le=100),
 ) -> list[MaterializationRunResponse]:
@@ -257,68 +177,3 @@ async def list_runs_route(
         )
         for run in runs
     ]
-
-
-@router.post(
-    "/{name}/backfill",
-    response_model=BackfillResponse,
-    summary="Trigger a feature backfill",
-)
-async def trigger_backfill_route(
-    name: str,
-    request: BackfillRequest,
-    session: DbSession,
-) -> BackfillResponse:
-    """Trigger a backfill for the specified feature.
-
-    If prefect is available, this submits a flow run. Otherwise, it
-    executes the backfill directly using the backfill engine.
-    """
-    from datetime import timedelta
-
-    from astraeus_features.backfill import backfill_feature
-
-    # Verify feature exists
-    feature_reg = await get_definition(session, name)
-    if feature_reg is None:
-        raise NotFoundError(
-            f"Feature {name!r} not found",
-            code="astraeus.features.not_found",
-        )
-
-    # Build FeatureDefinition from registry
-    feature_def = FeatureDefinition(
-        name=feature_reg.name,
-        group=feature_reg.group,
-        transform=feature_reg.transform_sql or "",
-        entity=feature_reg.entity,
-        dtype=feature_reg.dtype,
-    )
-
-    # Execute backfill directly
-    run = await backfill_feature(
-        session=session,
-        feature_def=feature_def,
-        start=request.start,
-        end=request.end,
-        universe_id=request.universe_id,
-        chunk_size=timedelta(days=request.chunk_size),
-    )
-
-    chunks = len(
-        list(
-            range(
-                0,
-                (request.end - request.start).days + 1,
-                request.chunk_size,
-            )
-        )
-    )
-
-    return BackfillResponse(
-        feature_name=name,
-        start=request.start.isoformat(),
-        end=request.end.isoformat(),
-        total_chunks=chunks,
-        status=run.status,
-    )

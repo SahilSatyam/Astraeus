@@ -12,12 +12,12 @@ Endpoints:
 from __future__ import annotations
 
 from datetime import UTC
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from astraeus_api.deps import DbSession
+from astraeus_api.deps import DbSession, Principal, Role, get_current_user, require_role
 
 router = APIRouter(prefix="/reco", tags=["recommender"])
 
@@ -100,6 +100,7 @@ class ReplayResponse(BaseModel):
 @router.get("/runs", response_model=list[RunSummary], summary="List runs for a date")
 async def list_runs(
     session: DbSession,
+    user: Annotated[Principal, Depends(get_current_user)],
     date: str = Query(..., description="YYYY-MM-DD"),
 ) -> list[RunSummary]:
     """List all pipeline runs for a given date."""
@@ -134,6 +135,7 @@ async def list_runs(
 async def get_run(
     run_id: str,
     session: DbSession,
+    user: Annotated[Principal, Depends(get_current_user)],
 ) -> RunDetail:
     """Get detailed status and stage timings for a pipeline run."""
     from sqlalchemy import text
@@ -169,6 +171,7 @@ async def get_run(
 )
 async def list_recommendations(
     session: DbSession,
+    user: Annotated[Principal, Depends(get_current_user)],
     run_id: str = Query(..., description="Filter by run_id"),
     state: str | None = Query(default=None, description="Filter by state"),
 ) -> list[RecommendationResponse]:
@@ -221,6 +224,7 @@ async def decide_recommendation(
     rec_id: str,
     request: DecideRequest,
     session: DbSession,
+    user: Annotated[Principal, Depends(require_role(Role.OPERATOR, Role.SERVICE))],
 ) -> DecideResponse:
     """Approve, reject, or override a recommendation."""
     from datetime import datetime
@@ -293,6 +297,7 @@ async def decide_recommendation(
 @router.get("/regime", response_model=RegimeResponse | None, summary="Get regime for a date")
 async def get_regime(
     session: DbSession,
+    user: Annotated[Principal, Depends(get_current_user)],
     date: str = Query(..., description="YYYY-MM-DD"),
 ) -> RegimeResponse | None:
     """Get the detected regime state for a given date."""
@@ -328,6 +333,7 @@ async def get_regime(
 async def trigger_replay(
     request: ReplayRequest,
     session: DbSession,
+    user: Annotated[Principal, Depends(require_role(Role.OPERATOR, Role.SERVICE))],
 ) -> ReplayResponse:
     """Trigger a pipeline replay for a historical date.
 

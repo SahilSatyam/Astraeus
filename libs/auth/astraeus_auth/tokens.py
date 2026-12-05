@@ -30,6 +30,7 @@ def decode_token(token: str, settings: AuthSettings) -> dict[str, Any]:
     Validates:
     - Signature (using shared secret)
     - Expiration
+    - Issuer and audience claims
     - Required claims (sub)
 
     Returns the decoded payload on success.
@@ -40,10 +41,14 @@ def decode_token(token: str, settings: AuthSettings) -> dict[str, Any]:
             token,
             settings.jwt_secret.get_secret_value(),
             algorithms=[settings.jwt_algorithm],
-            # NextAuth tokens may not have aud/iss — be lenient
+            audience=settings.jwt_audience,
+            issuer=settings.jwt_issuer,
             options={
-                "verify_aud": False,
-                "verify_iss": False,
+                "verify_aud": True,
+                "verify_iss": True,
+                "require_aud": True,
+                "require_exp": True,
+                "require_iss": True,
             },
         )
     except JWTError as e:
@@ -93,6 +98,7 @@ def create_service_token(
         "iat": now,
         "exp": now + timedelta(seconds=expire),
         "iss": settings.jwt_issuer,
+        "aud": settings.jwt_audience,
         "type": "service",
     }
 

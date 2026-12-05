@@ -8,11 +8,12 @@ Endpoints:
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from astraeus_api.deps import DbSession
+from astraeus_api.deps import DbSession, Principal, Role, get_current_user, require_role
 
 router = APIRouter(prefix="/rag", tags=["rag"])
 
@@ -71,6 +72,7 @@ class ChunkDetail(BaseModel):
 async def retrieve(
     request: RetrieveRequest,
     session: DbSession,
+    user: Annotated[Principal, Depends(require_role(Role.OPERATOR, Role.SERVICE))],
 ) -> RetrieveResponse:
     """Execute a hybrid BM25 + vector retrieval with RRF fusion.
 
@@ -118,6 +120,7 @@ async def retrieve(
 async def get_chunk(
     chunk_id: str,
     session: DbSession,
+    user: Annotated[Principal, Depends(get_current_user)],
 ) -> ChunkDetail:
     """Retrieve a single document chunk by its ID."""
     import uuid as uuid_mod

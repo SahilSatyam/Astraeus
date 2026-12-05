@@ -130,14 +130,10 @@ class MarketDataSettings(BaseSettings):
 class Settings(BaseSettings):
     """Top-level settings; compose into per-service settings via inheritance."""
 
-    model_config = SettingsConfigDict(
-        env_file=".env",
-        env_nested_delimiter="__",
-        extra="ignore",
-        case_sensitive=False,
-    )
+    model_config = _config("ASTRAEUS_")
 
     env: Environment = Environment.LOCAL
+    read_only_demo: bool = False
     app: AppSettings = Field(default_factory=AppSettings)
     db: DatabaseSettings = Field(default_factory=DatabaseSettings)
     redis: RedisSettings = Field(default_factory=RedisSettings)
