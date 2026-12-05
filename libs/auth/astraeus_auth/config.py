@@ -56,12 +56,19 @@ class AuthSettings(BaseSettings):
         description="Set to false to disable auth enforcement (dev only)",
     )
 
+    # Read-only demo mode: anonymous GET/HEAD requests resolve as Role.VIEWER
+    read_only_demo: bool = Field(
+        default=False,
+        description="Allow unauthenticated GET/HEAD access as Role.VIEWER",
+    )
+
     # Paths that skip authentication (health checks, metrics)
     public_paths: list[str] = Field(
         default_factory=lambda: [
             "/health",
             "/healthz",
             "/readyz",
+            "/version",
             "/metrics",
             "/health/live",
             "/health/ready",
@@ -69,6 +76,18 @@ class AuthSettings(BaseSettings):
             "/openapi.json",
         ]
     )
+
+    @model_validator(mode="after")
+    def _reject_disabled_outside_local(self) -> AuthSettings:
+        """Refuse to start with auth disabled outside local development."""
+        env = (os.environ.get("ASTRAEUS_ENV", "local") or "local").strip().lower()
+        if env != "local" and not self.enabled:
+            msg = (
+                f"Refusing to start in env={env!r} with auth disabled (enabled=False). "
+                "ASTRAEUS_AUTH_ENABLED=false is permitted only in local."
+            )
+            raise ValueError(msg)
+        return self
 
     @model_validator(mode="after")
     def _reject_default_secret_outside_local(self) -> AuthSettings:

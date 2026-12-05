@@ -10,12 +10,13 @@ Endpoints:
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
-from astraeus_api.deps import DbSession
+from astraeus_api.deps import DbSession, Principal, Role, get_current_user, require_role
 
 router = APIRouter(prefix="/altdata", tags=["altdata"])
 
@@ -78,6 +79,7 @@ class IngestManualResponse(BaseModel):
 @router.get("/documents", response_model=list[DocumentItem], summary="List documents")
 async def list_documents(
     session: DbSession,
+    user: Annotated[Principal, Depends(get_current_user)],
     ticker: str | None = Query(default=None, description="Filter by ticker (via entity mentions)"),
     source: str | None = Query(default=None, description="Filter by source"),
     from_ts: datetime | None = Query(default=None, alias="from", description="From timestamp"),
@@ -139,6 +141,7 @@ async def list_documents(
 @router.get("/sentiment", response_model=list[SentimentItem], summary="Get sentiment scores")
 async def get_sentiment(
     session: DbSession,
+    user: Annotated[Principal, Depends(get_current_user)],
     ticker: str = Query(..., description="Ticker symbol"),
     model: str = Query(default="finbert_v1.0", description="Sentiment model"),
     from_ts: datetime | None = Query(default=None, alias="from", description="From timestamp"),
@@ -184,6 +187,7 @@ async def get_sentiment(
 @router.post("/ingest/manual", response_model=IngestManualResponse, summary="Trigger manual ingest")
 async def trigger_manual_ingest(
     request: IngestManualRequest,
+    user: Annotated[Principal, Depends(require_role(Role.OPERATOR, Role.SERVICE))],
 ) -> IngestManualResponse:
     """Trigger a manual backfill for a specific source.
 
@@ -209,6 +213,7 @@ async def trigger_manual_ingest(
 @router.get("/topics", response_model=list[TopicItem], summary="Get topic assignments")
 async def get_topics(
     session: DbSession,
+    user: Annotated[Principal, Depends(get_current_user)],
     model_run: str | None = Query(default=None, description="Filter by model_run_id"),
     ticker: str | None = Query(default=None, description="Filter by ticker (via entity mentions)"),
     limit: int = Query(default=100, le=500, description="Max results"),

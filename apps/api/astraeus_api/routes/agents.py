@@ -9,12 +9,12 @@ Endpoints:
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from astraeus_api.deps import DbSession
+from astraeus_api.deps import DbSession, Principal, Role, get_current_user, require_role
 
 router = APIRouter(prefix="/agents", tags=["agents"])
 
@@ -77,6 +77,7 @@ class RunTrace(BaseModel):
 async def start_run(
     request: StartRunRequest,
     session: DbSession,
+    user: Annotated[Principal, Depends(require_role(Role.OPERATOR, Role.SERVICE))],
 ) -> StartRunResponse:
     """Start an agent workflow run.
 
@@ -112,6 +113,7 @@ async def start_run(
 async def get_run_status(
     run_id: str,
     session: DbSession,
+    user: Annotated[Principal, Depends(get_current_user)],
 ) -> RunStatus:
     """Get the status and output of a workflow run."""
     try:
@@ -141,6 +143,7 @@ async def get_run_status(
 async def get_run_trace(
     run_id: str,
     session: DbSession,
+    user: Annotated[Principal, Depends(get_current_user)],
 ) -> RunTrace:
     """Get the detailed trace of a workflow run (steps + calls)."""
     try:
