@@ -1,0 +1,45 @@
+# Agreed epics for initiative-astraeus-v1; table order is build order.
+
+[[epic]]
+id = 1
+slug = "epic-stage0-security-pruning-ci"
+title = "Stage 0 — Security, Contracts, Pruning & Truthful CI"
+description = "Delivers authenticated API routes, HS256 BFF proxy auth, fixed runtime contracts, repaired Next.js shell, ~60% dead-code/CUDA pruning, and full Python + Web CI gating deployment."
+covers = ["CAP-1"]
+okrs = ["OKR-1", "OKR-3", "OKR-4", "OKR-6"]
+
+[[epic]]
+id = 2
+slug = "epic-pit-marketdata-universe"
+title = "Zero-Key PIT Market Data & Universe Foundation"
+description = "Consuming E01 contracts, API auth, and CI, delivers proportional split/dividend adjustments, PIT universe queries, fixed feature retrieval, and auto-seeded Yahoo sample basket on startup."
+covers = ["CAP-2"]
+okrs = ["OKR-1", "OKR-4", "OKR-5"]
+after = [{ epic = 1, needs = "working runtime contracts, API auth boundary, and retained CI suite" }]
+
+[[epic]]
+id = 3
+slug = "epic-portfolio-cvxpy-risk-studio"
+title = "Portfolio & cvxpy Risk Studio"
+description = "Consuming E01 auth/BFF/Next.js shell and E02 adjusted bars/PIT universe, delivers private CSV holdings import, portfolio/risk API routes, cvxpy optimization with solver diagnostics, attribution, and tearsheets."
+covers = ["CAP-3"]
+okrs = ["OKR-1", "OKR-2", "OKR-4", "OKR-5"]
+after = [{ epic = 1, needs = "working contracts, HS256 BFF proxy auth, and Next.js shell" }, { epic = 2, needs = "proportionally adjusted bars and PIT universe queries" }]
+
+[[epic]]
+id = 4
+slug = "epic-backtest-regime-lab"
+title = "Cost-Honest Strategy Backtest & Regime Lab"
+description = "Consuming E01 contracts/CI and E02 PIT adjusted bars/features, delivers NAV-scaled backtests, fixed Momentum12_1 and PSR/DSR metrics, and chronological HMM regime comparisons."
+covers = ["CAP-4"]
+okrs = ["OKR-4", "OKR-5"]
+after = [{ epic = 1, needs = "working contracts and retained CI suite" }, { epic = 2, needs = "clean PIT adjusted bars and feature retrieval" }]
+
+[[epic]]
+id = 5
+slug = "epic-self-hosted-ops-demo"
+title = "Single-Command Self-Hosted Ops & Read-Only Demo"
+description = "Packaging E01 slim image/prod auth, E02 seeded Yahoo basket, and E03 Portfolio Studio, delivers single-VPS Docker Compose + Caddy deployment, encrypted pg_restore backups, and READ_ONLY_DEMO mode."
+covers = ["CAP-5"]
+okrs = ["OKR-1", "OKR-6"]
+after = [{ epic = 1, needs = "slim CUDA-free API image and prod auth fixes" }, { epic = 2, needs = "auto-seeded zero-key Yahoo Finance basket" }, { epic = 3, needs = "Portfolio & Risk Studio demo endpoints and views" }]
