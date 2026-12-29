@@ -1,7 +1,9 @@
 # 0002 — Pivot to a Local-First Interactive `cvxpy` Constraint & Portfolio Stress-Test Studio
 
-**Status**: accepted
+**Status**: superseded by 0003
 **Date**: 2026-12-06
+
+> **Superseded (2026-12-29).** Read [ADR-0003](0003-full-suite-quant-rag-langgraph-gpu.md) for the active architecture. This file is preserved for history. Note: `company/decisions/2026-12-05-analysis-only-scope.md` referenced below was removed in PR #148; the analysis-only policy it established is carried forward in `company/decisions/2026-12-29-resume-flagship-architecture.md`.
 
 ## Context
 

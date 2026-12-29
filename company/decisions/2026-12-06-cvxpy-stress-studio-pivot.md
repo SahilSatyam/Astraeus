@@ -1,5 +1,7 @@
 # Decision: Narrow Astraeus to a Local-First Interactive `cvxpy` Constraint & Portfolio Stress-Test Studio
 
+> **Status: Superseded (2026-12-29)** by [`2026-12-29-resume-flagship-architecture.md`](2026-12-29-resume-flagship-architecture.md) and [`docs/adr/0003-full-suite-quant-rag-langgraph-gpu.md`](../../docs/adr/0003-full-suite-quant-rag-langgraph-gpu.md). Kept for decision history. The 2026-12-05 analysis-only boundary remains in force.
+
 **Question:** After the 2026-12-05 decision to make Astraeus strictly analysis-only, which product direction should v1 pursue?
 
 **Options considered:**
@@ -19,4 +21,4 @@ The proposed OKR bands (cold start within five minutes, 50-asset solve plus rend
 
 **Kill criteria:** Revisit this direction after `E03` and the `READ_ONLY_DEMO` are live if target analysts cannot complete the import-to-diagnosis workflow, do not return to the tool, or if the operational cost clearly outweighs the personal or showcase value. Also revisit if the founder explicitly changes the product direction. If local-stack friction is the only blocker, prefer testing standalone Python/`uv` or `marimo` packaging (`OQ-3`) over re-expanding the platform.
 
-Review: 2027-03-05 · open
+Review: 2027-03-05 · changed (superseded by 2026-12-29-resume-flagship-architecture.md)

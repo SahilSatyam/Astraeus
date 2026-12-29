@@ -1,107 +1,113 @@
 # Architecture Overview
 
-Astraeus is a **Local-First Interactive `cvxpy` Constraint & Portfolio Stress-Test Studio**. It is strictly analysis-only, deterministic-first, and built for a single operator on a laptop or one VPS, with an optional public `READ_ONLY_DEMO`. The decision is recorded in [ADR-0002](adr/0002-cvxpy-constraint-stress-studio-pivot.md).
+Astraeus is a strictly analysis-only **Quantitative Research, GPU Hybrid RAG/NLP & Multi-Agent Workbench** built as a flagship engineering showcase ([ADR-0003](adr/0003-full-suite-quant-rag-langgraph-gpu.md)). It combines three deeply integrated, independently testable pillars on top of **PostgreSQL 16 (`timescale/timescaledb-ha:pg16`, with TimescaleDB + `pgvector`)**, **Python `3.13`**, and an **NVIDIA RTX 4050 (6 GB VRAM)** GPU worker profile.
 
 ## Status Legend
 
 | Tag | Meaning |
 |-----|---------|
-| `[Current / Live]` | Verified against `main` |
-| `[Target v1]` | Planned epic; not yet mounted or deployed. Shown as `(Planned — E0X)` |
-| `[Deferred]` | Retained or parked; not part of the v1 launch wedge |
-| `[Pruned / Removed]` | Out of scope; listed only in "Pruned / Non-Goals" tables |
+| `[Current / Live]` | Verified against `main` (`b759c16`) |
+| `(Planned — M0..M5)` | Accepted target architecture in [ADR-0003](adr/0003-full-suite-quant-rag-langgraph-gpu.md); not yet implemented/wired |
+| `[Pruned / Removed]` | Out of scope; do not build on or re-introduce |
 
-## Epic Status
+## Milestone Roadmap
 
-| Epic | Scope | Status |
-|------|-------|--------|
-| E01 | Security, contracts, pruning, truthful CI | Stories 1 (API auth, contracts, SQL-route removal, demo guard) and 2 (Next.js shell, signed BFF proxy) are merged. Story 3 (dead-module pruning, image diet, CI gate) is not done. |
-| E02 | Zero-key PIT market data and universe | `(Planned — E02)`. Adapters and bitemporal schema exist; auto-seeding and adjustment fixes are not done. |
-| E03 | Portfolio and `cvxpy` risk studio | `(Planned — E03)`. `libs/portfolio` exists; `apps/api` mounts no `/portfolio/*` routes and `apps/web` has no portfolio pages. |
-| E05 | Single-command ops and `READ_ONLY_DEMO` | Demo guard middleware is `[Current / Live]`. Compose, Caddy, backup, and migration-on-start changes are `(Planned — E05)`. |
-| E04 | Backtest and HMM regime lab | `[Deferred]` post-v1. |
+| Milestone | Scope | Status |
+|---|---|---|
+| **M0 — Foundation & Truthful CI** | Pin Python `3.13`; switch Compose DB to `timescale/timescaledb-ha:pg16`; add `.env.prod` to `.gitignore`; decouple CUDA `torch` from `apps/api`; remove `recommender`, BERTopic, Redis, MinIO, Celery; run full pytest + web checks in CI; gate `deploy.yml` on CI. | Auth/contracts/BFF/SQL-route fixes merged (PRs #123, #124); rest `(Planned — M0)`. |
+| **M1 — PIT Data & Core Quant Math** | Fix proportional dividend adjustment + `vwap`, `universe.members()` delisted leak, `features/retrieval.py` table resolution, deduplicate `instruments`/`security_master`; fix `libs/portfolio` zeroed betas, VaR unit scale, disable `FallbackExecutor`; add dual/shadow-price diagnostics; expose `/portfolio/*`. | Libraries exist; fixes & HTTP routes `(Planned — M1)`. |
+| **M2 — Full Classical Quant Suite** | Fix & wire `libs/strategy` (`Momentum12_1`, `on_bar()`, NAV cost denominator, PSR/DSR math, walk-forward / purged CV) and `libs/regime` (chronological HMM, `transmat_` inference, sign-aligned labels); decide `libs/ensemble` fate; expose `/backtests` & `/regime`. | Libraries exist with defects; fixes & routes `(Planned — M2)`. |
+| **M3 — GPU NLP & Hybrid RAG** | Dedicated `gpu-worker` (CUDA PyTorch, FP16 on RTX 4050 6 GB); real SEC EDGAR 10-K/10-Q/8-K ingest with filing-date `knowledge_ts`; FinBERT sentiment, `bge-base-en-v1.5` embeddings, `bge-reranker-base` reranking, spaCy NER; fix `HybridRetriever._bm25_search` join; committed Recall@k / MRR / faithfulness eval suite. | Library skeletons exist; real ingest/GPU split/evals `(Planned — M3)`. |
+| **M4 — LangGraph Multi-Agent Orchestration** | Replace custom loop with **LangGraph** + `PostgresSaver`; zero-stub deterministic quant + RAG tools; step/cost budget caps; `<untrusted_data>` prompt-injection sandboxing; citation verification (`INV-8`); `LLMProvider` (Ollama 3B–4B Q4_K_M / cloud API / deterministic replay fixtures); UI step-trace viewer. | Legacy loop/stubs on `main`; LangGraph rebuild `(Planned — M4)`. |
+| **M5 — Showcase Ops & `READ_ONLY_DEMO`** | Fix `compose.prod.yml` (`ASTRAEUS_ENV=prod`, migrations on start) and `Caddyfile` (`handle_path /api/v1/*`, `/api/auth/*` → `web:3000`); encrypted `pg_dump` + restore drill; single-VPS demo pre-seeded with real quant runs, tearsheets, RAG traces, and replayable LangGraph transcripts. | Demo-guard middleware `[Current / Live]`; rest `(Planned — M5)`. |
 
-Build order is E01 → E02 → E03 → E05.
-
-## Goals and Targets
-
-The OKR bands below are proposed targets from the PRD. They are not measured results.
+## Engineering Quality Targets
 
 | Target | Band |
-|--------|------|
-| Clone to seeded Data Health view and portfolio tearsheet | 5 minutes or less, zero paid API keys (`OKR-1`) |
-| 50-asset, 5-year CSV import to solved allocation and tearsheet | 5 seconds or less (`OKR-2`) |
-| Unauthenticated non-health routes, dynamic SQL routes | 0 (`OKR-3`) |
-| CI runs full retained Python and web suites | `OKR-4` |
-| Math and PIT parity against reference fixtures | within 1e-6 (`OKR-5`) |
-| Core API image | 800 MB or less compressed (`OKR-6`) |
-| Host | 2–4 vCPU, 4–8 GB RAM, about $30–$50 per month |
+|---|---|
+| Core CPU-only `api` image | `<= 800 MB` compressed (`OKR-6`; CUDA `torch` lives only in `gpu-worker`) |
+| Quant & PIT fixture parity | Within `1e-6` against reference tests (`OKR-5`) |
+| Unauthenticated non-health / dynamic SQL routes | `0` (`INV-3`, `INV-4`) |
+| CI coverage | Full retained Python suite + web (`vitest`, `eslint`, `tsc`, `next build`, Playwright smoke) + replay-mode agent/RAG evals (`INV-6`) |
+| RTX 4050 peak VRAM | `<= 3.0 GB` NLP batch (`gpu-worker`); `<= 5.2 GB` if co-running quantized 3B–4B local LLM |
+| Published README/doc metrics | `100%` backed by committed runnable eval scripts (`INV-9`) |
 
-## Architectural Principles
-
-1. **Modular monolith.** One FastAPI service runs deterministic `libs/*` packages in process. `cvxpy` solves run through `asyncio.to_thread` with a bounded budget (`AD-7`).
-2. **Point-in-time correctness.** Market and feature data carry `event_ts` and `knowledge_ts` in UTC `TIMESTAMPTZ`. Queries exclude rows with `knowledge_ts > as_of` (`INV-2`).
-3. **Explicit solver truth.** A non-optimal `cvxpy` status is returned as-is. The service never fabricates fallback weights (`INV-5`).
-4. **Fail closed.** Outside `local`, startup refuses to run with auth disabled, and non-health routes return `401` without credentials (`INV-3`).
-5. **No dynamic SQL routes** (`INV-4`) and no trading surface (`INV-1`).
-6. **Frozen package names** (`AD-1`). Surviving `astraeus_*` packages are not renamed.
-
-## Binding Decisions
+## Binding Decisions (`AD-1`..`AD-10`)
 
 | ID | Rule |
-|----|------|
-| `AD-1` | Prune dead and AI modules without renaming survivors |
-| `AD-2` | Core infrastructure is `postgres`, `api`, `web`, `caddy` (prod), and a one-shot `workers` seed job. Rate limiting is in-memory. |
-| `AD-3` | Fail-closed auth. `ProxyHeadersMiddleware` is registered last so it runs outermost. No dynamic SQL routes. |
-| `AD-4` | FastAPI routers are unprefixed. Caddy strips `/api/v1/*` and sends `/api/auth/*` to `web:3000`. The BFF proxy mints HS256 JWTs valid for 300 seconds or less. |
-| `AD-5` | `ASTRAEUS_READ_ONLY_DEMO=true` returns `403` on non-health mutations and serves `GET`/`HEAD` as `Role.VIEWER`. |
-| `AD-6` | `libs/contracts` imports `datetime`, `date`, and `Decimal` unconditionally. |
-| `AD-7` | `cvxpy` solves use `asyncio.to_thread` with a 3 s solver limit and 8 s outer timeout. Raw status is persisted. |
+|---|---|
+| `AD-1` | Keep all 3 showcase pillars in scope (full quant suite + NLP/RAG + LangGraph); prune `libs/recommender`, BERTopic/UMAP/HDBSCAN, trading/OMS/brokers, and dead web shells. |
+| `AD-2` | Single stateful datastore: `timescale/timescaledb-ha:pg16` (TimescaleDB + `pgvector`). No Redis, MinIO, Celery, Kubernetes, or Kafka/Redpanda in core. Rate limiting is in-memory. |
+| `AD-3` | Fail-closed auth outside `local`. `ProxyHeadersMiddleware` registered last (outermost). Zero dynamic SQL routes. |
+| `AD-4` | FastAPI routers are unprefixed (`/md`, `/features`, `/portfolio`, `/backtests`, `/regime`, `/rag`, `/agents`). Caddy strips `/api/v1/*` and sends `/api/auth/*` to `web:3000`. BFF mints HS256 JWTs (`<= 300 s`). |
+| `AD-5` | `ASTRAEUS_READ_ONLY_DEMO=true` returns `403` on non-health mutations and serves `GET`/`HEAD` as `Role.VIEWER`. Reviewers explore pre-seeded quant, RAG, and LangGraph artifacts anonymously. |
+| `AD-6` | `libs/contracts` imports `datetime`, `date`, and `Decimal` unconditionally at module level (never inside `if TYPE_CHECKING:`). |
+| `AD-7` | `cvxpy` solves run via `asyncio.to_thread` with a 3 s solver limit and 8 s outer timeout; raw status is persisted and returned. |
+| `AD-8` | Multi-agent orchestration uses **LangGraph** with `PostgresSaver` checkpoints (not CrewAI or A2A). |
+| `AD-9` | **Slim API / GPU Worker split:** `apps/api` stays CPU-only; CUDA PyTorch models (FinBERT, BGE embedder, cross-encoder reranker) run in `gpu-worker` (Compose profile `gpu`) sized for RTX 4050 (6 GB VRAM). Synthesis LLM runs via `LLMProvider` (Ollama 3B–4B Q4_K_M / cloud API / replay fixtures). |
+| `AD-10` | Pin the entire Python workspace to **Python `3.13`** (`>=3.13,<3.14`). |
 
-Invariants `INV-1`..`INV-7` originated in the retired PRD (`prd-astraeus-v1.md`, removed from the repo); the active ones are summarized above and in [ADR-0002](adr/0002-cvxpy-constraint-stress-studio-pivot.md).
+## Invariants (`INV-1`..`INV-9`)
+
+| ID | Invariant |
+|---|---|
+| `INV-1` | Strictly analysis-only: zero order submission, broker credentials, OMS, live/paper trading, or opaque buy/sell trade recommendations. |
+| `INV-2` | Bitemporal PIT correctness: market, feature, **and** filing/news rows pair `event_ts` and `knowledge_ts` (`UTC TIMESTAMPTZ`); queries exclude `knowledge_ts > as_of`. |
+| `INV-3` | Fail-closed auth & RBAC: outside `local`, startup refuses `ASTRAEUS_AUTH_ENABLED=false`; non-health routes return `401` without valid credentials. |
+| `INV-4` | Zero dynamic SQL DDL/DML HTTP routes. |
+| `INV-5` | Explicit solver truth: non-optimal `cvxpy` statuses (`infeasible`, `unbounded`, `solver_error`) are surfaced verbatim with no fallback weights. |
+| `INV-6` | Truthful CI: full retained Python suite + web checks + GPU-free replay evals run in CI; `deploy.yml` waits on CI pass. |
+| `INV-7` | Honest `READ_ONLY_DEMO`: mutations return `403` (`astraeus.api.read_only_demo`); persisted artifacts for all 3 pillars are browsable via `GET`. |
+| `INV-8` | **Zero LLM-fabricated math:** every numeric claim in an agent output references a deterministic tool-call ID; every text claim cites a retrieved `chunk_id` span; missing evidence triggers explicit refusal. |
+| `INV-9` | **Zero stub tools or fake benchmarks:** every registered LangGraph tool executes real tested logic; every published metric maps to a committed eval script. |
 
 ## System Context
 
 ```mermaid
 flowchart LR
-    User["Solo analyst or demo visitor"] -->|"HTTPS"| Caddy["Caddy (prod)"]
-    Caddy -->|"/ and /api/auth/*"| Web["apps/web: Next.js 16 and BFF proxy"]
-    Caddy -->|"/api/v1/* (prefix stripped)"| API["apps/api: FastAPI"]
-    Web -->|"HS256 JWT, 300 s or less"| API
-    API --> DB[("PostgreSQL 16 and TimescaleDB 2.15")]
-    Workers["apps/workers"] --> DB
-    YF["Yahoo Finance (zero-key default)"] -->|"daily bars and actions"| Workers
-    Opt["Polygon, Alpaca, FRED (optional user keys)"] -->|"bars and macro series"| Workers
-    CSV["Analyst CSV or JSON holdings"] -->|"upload (Planned — E03)"| Web
+    User["Reviewer / Operator"] -->|"HTTPS"| Caddy["Caddy (prod)"]
+    Caddy -->|"/ and /api/auth/*"| Web["apps/web: Next.js 16 + BFF proxy"]
+    Caddy -->|"/api/v1/* (prefix stripped)"| API["apps/api: FastAPI (CPU-only)"]
+    Web -->|"HS256 JWT <= 300 s"| API
+    API --> PG[("PostgreSQL 16\nTimescaleDB + pgvector")]
+    API -->|"LangGraph + PostgresSaver"| LLM["LLMProvider\n(Ollama / Cloud API / Replay)"]
+    GPU["gpu-worker (profile: gpu)\nRTX 4050 6 GB FP16"] -->|"FinBERT, BGE, reranker"| PG
+    YF["Yahoo / Polygon / Alpaca / FRED"] -->|"bars & macro"| Seed["apps/workers"]
+    EDGAR["SEC EDGAR 10-K/10-Q/8-K"] -->|"PIT filings"| GPU
+    Seed --> PG
 ```
 
-## Container View
+## Container Topology (Target)
 
 ```mermaid
 flowchart TD
     subgraph Edge["Edge (prod)"]
         Caddy["caddy:2-alpine"]
     end
-    subgraph App["Application"]
+    subgraph Core["Core CPU Stack (laptop, CI, VPS demo)"]
         Web["web: Next.js 16, React 19"]
-        API["api: FastAPI, Python 3.14"]
-        Seed["workers: one-shot seed (Planned — E02)"]
+        API["api: FastAPI, Python 3.13, CPU-only"]
+        Seed["workers: market data seed & backfills"]
+        PG[("postgres: timescale/timescaledb-ha:pg16\n(TimescaleDB + pgvector)")]
     end
-    subgraph Data["Data"]
-        PG[("postgres: timescale/timescaledb:2.15.0-pg16")]
+    subgraph GPUProfiles["Optional Local GPU Profiles (RTX 4050 6 GB)"]
+        GPUW["gpu-worker: CUDA torch, FinBERT, BGE, reranker"]
+        Ollama["ollama: local 3B-4B Q4_K_M synthesis LLM"]
     end
     Caddy --> Web
     Caddy --> API
     Web --> API
     API --> PG
     Seed --> PG
+    GPUW --> PG
+    API -.->|"optional HTTP"| Ollama
 ```
 
 Observability (`structlog`, OpenTelemetry, Prometheus `/metrics`) is described in [observability.md](observability.md).
 
-## API Request Lifecycle
+## API Request Lifecycle `[Current / Live]`
 
-Starlette runs middleware in the reverse of registration order. `create_app` registers `RequestContextMiddleware`, `RateLimitMiddleware`, `ReadOnlyDemoMiddleware`, then `ProxyHeadersMiddleware`, so requests pass through them in this order `[Current / Live]`:
+Starlette executes middleware LIFO. `create_app` registers `RequestContextMiddleware`, `RateLimitMiddleware`, `ReadOnlyDemoMiddleware`, then `ProxyHeadersMiddleware`:
 
 ```mermaid
 sequenceDiagram
@@ -111,31 +117,23 @@ sequenceDiagram
     participant R as ReadOnlyDemoMiddleware
     participant L as RateLimitMiddleware
     participant Q as RequestContextMiddleware
-    participant H as Router and auth dependency
+    participant H as Router + Auth Dependency
     C->>X: HTTPS request
-    X->>P: HTTP with X-Forwarded-For
+    X->>P: HTTP + X-Forwarded-For
     P->>R: client IP resolved
-    R->>L: "403 if demo mode and mutating method"
+    R->>L: "403 if demo mode + mutation"
     L->>Q: "429 if over limit"
-    Q->>H: request_id and trace_id bound
-    H-->>C: response, errors as application/problem+json
+    Q->>H: request_id + trace_id bound
+    H-->>C: JSON or application/problem+json
 ```
-
-## Data Flows
-
-The three v1 flows are described in [data-flow.md](data-flow.md).
 
 ## Pruned / Non-Goals
 
 | Item | Status | Reason |
-|------|--------|--------|
+|---|---|---|
 | Order execution, brokers, OMS, kill-switch, reconciliation loop | `[Pruned / Removed]` | `INV-1` |
-| Multi-agent orchestration, recommender, approval routes, prompt registry | `[Pruned / Removed]` | `AD-1` |
-| FinBERT, BERTopic, spaCy, reranking, vector search, CUDA `torch` | `[Pruned / Removed]` | `AD-1`, `OKR-6` |
-| Redis, MinIO, Celery, Kubernetes, Kafka | `[Pruned / Removed]` | `AD-2` |
-| Real-time WebSocket streaming | `[Deferred]` | `OQ-2` |
-| Single-call research briefs (`ai` profile) | `[Deferred]` | `OQ-1` |
-| Backtest and HMM regime lab (`libs/strategy`, `libs/regime`) | `[Deferred]` | E04 post-v1 |
-| Multi-tenancy, OAuth signup, billing | `[Pruned / Removed]` | Not a hosted SaaS |
-
-Code that still exists on `main` for these items is listed in [system-components.md](system-components.md).
+| `libs/recommender`, opaque buy/sell picks, trade-approval queues | `[Pruned / Removed]` | `INV-1` (analysis-only) |
+| BERTopic / UMAP / HDBSCAN (`topic_refit`) | `[Pruned / Removed]` | High-maintenance sprawl, low showcase signal |
+| Redis, MinIO, Celery, Kubernetes, Kafka/Redpanda | `[Pruned / Removed]` | `AD-2`; Postgres handles persistence & checkpoints |
+| CrewAI / A2A protocol | `[Pruned / Removed]` | `AD-8`; LangGraph + `PostgresSaver` is cleaner and auditable |
+| Multi-tenancy, self-serve signup, Stripe billing | `[Pruned / Removed]` | Engineering showcase, not a SaaS |

@@ -1,61 +1,48 @@
-# Astraeus — Infrastructure & Hosting Evaluation
+# Infrastructure & GPU Evaluation
 
-Status tags are defined in [architecture-overview.md](architecture-overview.md). This page sizes the lean v1 stack from [ADR-0002](adr/0002-cvxpy-constraint-stress-studio-pivot.md) and `arch-spine-astraeus-v1.md`. Figures marked "target" are budgets to verify, not measurements. Nothing here has been load-tested on the v1 stack.
+Status tags are defined in [architecture-overview.md](architecture-overview.md). Sizes below reflect the **two-profile target** in [ADR-0003](adr/0003-full-suite-quant-rag-langgraph-gpu.md): a **local RTX 4050 (6 GB VRAM) dev workstation** and a **lean CPU-only VPS** for the public `READ_ONLY_DEMO`. Numbers marked "target/estimate" are budgets to measure during M0–M5, not benchmark results.
 
-## Workload Profile
+## 1. Local Workstation — RTX 4050 (6 GB VRAM)
 
-| Workload | Character | Where it runs |
-|----------|-----------|---------------|
-| Portfolio and risk API (`cvxpy` solves, VaR/CVaR, stress, attribution) | CPU-bound bursts of a few seconds, one operator | `api`, off the event loop via `asyncio.to_thread` (`AD-7`) |
-| Daily-bar seed from Yahoo Finance | Network-bound, short, runs once at startup or on demand | `workers` one-shot job `(Planned — E02)` |
-| Reads of bars, lineage, gaps | Light SQL against TimescaleDB hypertables | `api`, `postgres` |
-| Web UI and BFF proxy | Light | `web` |
+| Component | Precision / Mode | Est. VRAM | Runs Where |
+|---|---|---|---|
+| `ProsusAI/finbert` (sentiment) | FP16 batch | ~0.45 GB | `gpu-worker` (`--profile gpu`) |
+| `BAAI/bge-base-en-v1.5` (768-d embedder) | FP16 batch | ~0.25 GB | `gpu-worker` (`--profile gpu`) |
+| `BAAI/bge-reranker-base` (cross-encoder) | FP16 batch (top-20 → top-5) | ~0.55 GB | `gpu-worker` (`--profile gpu`) |
+| `en_core_web_sm` (spaCy NER) | CPU | 0 GB | `gpu-worker` CPU |
+| PyTorch activations + CUDA context | Tuned `batch_size` | ~0.8–1.2 GB | Peak NLP ≈ **2.5–3.0 GB** |
+| Optional local synthesis LLM (`3B–4B Q4_K_M`) | 4-bit quantized (Ollama) | ~2.2–3.0 GB | `ollama` (`--profile local-llm`) |
 
-There is no model inference, no streaming ingestion, and no background queue in v1.
+### 6 GB VRAM Operational Rules
 
-## Target Footprint
+1. **Do not load 7B–8B local LLMs alongside NLP models** — guaranteed OOM on 6 GB VRAM.
+2. **Sequential batching & cache release:** `gpu-worker` runs sentiment → embed → free CUDA cache (`torch.cuda.empty_cache()`) when idle so local 3B–4B synthesis retains headroom (keep total peak `<= 5.2 GB` to leave room for the OS display compositor).
+3. **Zero-GPU fallback:** `api`, CI, and the hosted demo never import CUDA `torch` (`AD-9`).
 
-| Resource | Target | Basis |
-|----------|--------|-------|
-| vCPU | 2–4 | `cvxpy` solves are single-threaded bursts; Postgres and Node idle most of the time |
-| RAM | 4–8 GB | `postgres` plus `api` plus `web`; verify by measuring resident memory after a 50-asset, 5-year solve |
-| Disk | Tens of GB | Daily bars for a sample basket or a few hundred symbols are small; budget growth for dumps |
-| Monthly cost | About $30–$50 | Single VPS from the architecture spine; plus optional data-provider keys |
-| Core `api` image | 800 MB or less compressed (`OKR-6`) | Requires removing CUDA `torch` from the dependency tree (E01 Story 3) |
-| Cold start | 5 minutes or less to seeded Data Health view (`OKR-1`) | Needs auto-seed and migrations on start (E02, E05) |
-| Solve latency | 5 seconds or less for 50 assets, 5 years daily (`OKR-2`) | Needs E03; 3 s solver limit and 8 s outer timeout (`AD-7`) |
+## 2. Hosted Public `READ_ONLY_DEMO` (CPU-Only VPS)
 
-### Measure before committing to a host size
+Because the public demo serves **pre-seeded PostgreSQL artifacts** (`INV-7`) — market bars, tearsheets, backtest/regime runs, RAG traces with `chunk_id` citations, and replayable LangGraph transcripts — **no GPU and no paid LLM key are required in production.**
 
-1. Build the slim `api` image and record its compressed size.
-2. Seed a 50-symbol, 5-year basket and time the seed.
-3. Run the E03 solve fixtures (`MVO`, `CVaR`, `ERC`, `HRP`, `Black-Litterman` with all 8 constraint groups) and record p95 latency and peak RSS.
-4. Pick the smallest host that leaves at least 30 percent memory headroom.
+| Resource | Target Budget | Basis |
+|---|---|---|
+| vCPU | 2–4 | Light SQL + occasional `cvxpy` bursts |
+| RAM | 4–8 GB | `postgres` (`timescaledb-ha:pg16`) + slim `api` + `web` + `caddy` |
+| Disk | 30–50 GB SSD | Bars, EDGAR corpus/chunks, HNSW index, encrypted dumps |
+| Monthly cost (estimate) | ~$30–$50 | Single VPS; verify provider pricing before committing |
+| Core `api` image | `<= 800 MB` compressed | Requires CPU/GPU split in M0 (`AD-9`) |
 
-## Hosting Options for `READ_ONLY_DEMO` (`OQ-4`, open)
+## 3. Measurement Checklist (Before Locking Host Size)
 
-| Option | Fit | Trade-off |
-|--------|-----|-----------|
-| Same single VPS, live Postgres loaded from a pre-seeded snapshot | Simple; reuses the production stack exactly | A public endpoint runs a live database; keep `ASTRAEUS_READ_ONLY_DEMO=true` and a snapshot-only dataset |
-| Separate small VPS for the demo | Isolates demo traffic from private holdings | A second host to maintain |
-| Static export of pre-rendered tearsheets | Lowest runtime cost and attack surface | No interactive solves, which is the product's point |
+1. Record slim Python `3.13` CPU-only `api` image size compressed (target `<= 800 MB`).
+2. Benchmark RTX 4050 peak VRAM via `nvidia-smi` / `torch.cuda.max_memory_allocated()` across EDGAR ingest (FinBERT + BGE + reranker) and 3B–4B Ollama synthesis.
+3. Time 50-asset, 5-year `cvxpy` solves (`CLARABEL` / `HIGHS` / `SCS`) and p95 latency / RSS.
+4. Confirm `postgres` RSS with `timescaledb-ha:pg16` + `pgvector` HNSW index populated.
 
-The founder decides `OQ-4` before E05 begins.
+## 4. Simplifications Retained
 
-## Simplifications Already Decided
-
-| Change | Effect | Source |
-|--------|--------|--------|
-| Drop the cache service and object store from core Compose | Removes two stateful services; rate limiting is in process | `AD-2` |
-| Drop vector search | Plain TimescaleDB image works | `AD-2` |
-| Remove NLP, RAG, and agent packages from `apps/api` | Image shrinks from multiple GB toward 800 MB | `AD-1` |
-| Seed with a one-shot job instead of a resident worker fleet | No always-on worker memory | `AD-2` |
-| Observability stack optional | Prometheus, Grafana, and Jaeger are add-ons, not required | [observability.md](observability.md) |
-
-## Current-State Cost Drivers (to be removed)
-
-`infra/docker/compose.prod.yml` still gives `postgres` a 4 GB limit and `workers` a 4 GB limit, and still defines legacy cache and object-store services. These limits reflect the pre-pivot design and should not be used to size a v1 host. See [deployment-architecture.md](deployment-architecture.md).
-
-## Pruned / Non-Goals
-
-The 2–4 GB NLP model memory budget, the streaming and event-bus sizing, and the 500-concurrent-user target are `[Pruned / Removed]`. Astraeus is a single-operator tool with an optional read-only demo, not a multi-tenant service. Any future concurrency claim must come from a measured load test on the v1 stack.
+| Decision | Benefit |
+|---|---|
+| Drop Redis, MinIO, Celery | Eliminates 3 extra containers; LangGraph uses `PostgresSaver` directly |
+| Use `timescale/timescaledb-ha:pg16` | Native TimescaleDB + `pgvector` without custom Dockerfile compilation |
+| Keep `api` CPU-only | Slim image, fast CI builds, zero GPU needed for public reviewer demo |
+| Replay `LLMProvider` for CI & demo | Deterministic, zero-cost, flake-free automated testing & showcase hosting |

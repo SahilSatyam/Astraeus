@@ -1,52 +1,47 @@
-# Astraeus Web — Research & Analysis Terminal
+# Astraeus Web — Research Terminal & BFF (`apps/web`)
 
-Phase 9 frontend: a quantitative market research and portfolio analysis terminal built with Next.js (App Router), TypeScript, and Tailwind CSS.
+Next.js 16 (App Router), React 19, TypeScript (`^5.9.3`, [ADR-0001](../../docs/adr/0001-web-tooling-and-jose-jwt.md)), and Tailwind CSS 4. Strictly analysis-only (`INV-1`).
 
-> **Scope:** Astraeus is strictly an analysis project — no order execution or live/paper trading is performed.
+## Architecture & Auth Rule (`AD-4`)
 
-## Architecture
+- Browser code fetches **exclusively** through `/api/proxy/*` — **never** directly to `http://localhost:8000` or under NextAuth's `/api/auth/*`.
+- `/api/proxy/[...path]/route.ts` mints short-lived HS256 JWTs (`<= 300 s`) using `jose` (`^4.15.9`) and forwards to FastAPI.
+- In `READ_ONLY_DEMO` mode, visitors browse pre-seeded persisted artifacts across all 3 showcase pillars via `GET`; mutations return `403`.
 
-- **Framework:** Next.js 16 with App Router, React Server Components where applicable
-- **Styling:** Tailwind CSS + semantic finance color tokens (`src/styles/tokens.css`)
-- **State:** Zustand (cross-tree), TanStack Query (server state), URL state (filters)
-- **Real-time:** WebSocket for streaming market data / analytical updates, SSE for log-style streams (agent research steps)
-- **Charts:** ECharts (general), Lightweight Charts (price-only views)
-- **Tables:** TanStack Table + react-virtual for virtualized grids
-- **Auth:** NextAuth (single-user JWT for scope mode)
+## Route Map
 
-## Module Map
-
-| Route Group | Backend Phase | Description |
+| Route | Status | Purpose |
 |---|---|---|
-| `(research)/data-health` | Phase 1 | Ingestion runs, data gaps, lineage |
-| `(research)/features` | Phase 2 | Feature catalog, freshness |
-| `(research)/news` | Phase 5 | News feed, sentiment, topics |
-| `(research)/copilot` | Phase 6 | AI agent workflows, thesis viewer |
-| `(quant)/backtests` | Phase 3 | Backtest results, equity curves |
-| `(quant)/optimization` | Phase 4 | Portfolio optimizer |
-| `(portfolio)/*` | Phase 4 | Holdings, exposures, attribution |
-| `(recommendations)/approve` | Phase 7 | Recommendation review + analyst approval |
+| `/` | Live | Home |
+| `/data-health` | Live | Market-data runs, gaps, lineage |
+| `/login` | Live | Credentials sign-in (NextAuth 4) |
+| `/api/auth/[...nextauth]` | Live | NextAuth handlers |
+| `/api/health` | Live | Health check |
+| `/api/proxy/[...path]` | Live | Signed HS256 BFF proxy |
+| Portfolio / Constraint / Stress Studio | Planned (`M1`) | CSV import, `cvxpy` solves, infeasibility & dual diagnostics, tearsheets |
+| Backtest & HMM Regime Lab | Planned (`M2`) | Cost-honest equity curves, walk-forward, PSR/DSR, HMM posteriors |
+| Hybrid RAG Search & Eval Viewer | Planned (`M3`) | EDGAR search, `chunk_id` citations, Recall@k / MRR benchmarks |
+| LangGraph Agent Trace Inspector | Planned (`M4`) | Replayable step graphs, tool calls, citations, cost/budget telemetry |
 
 ## Development
 
 ```bash
-npm install
+npm ci --legacy-peer-deps   # required for next-auth@4 peer range (.npmrc)
 npm run dev
 ```
 
-Requires the backend API running at `http://localhost:8000` (configurable via `NEXT_PUBLIC_API_URL`).
+## Verification
 
-## Key Design Decisions
+```bash
+npm test                                      # vitest (vite ^8)
+npm run lint                                  # eslint
+./node_modules/.bin/tsc --noEmit --incremental false
+npm run build
+npm run test:e2e                              # Playwright
+```
 
-- **Information density over whitespace.** 13px base font, tabular numerals, tight line-height. Bloomberg, not Robinhood.
-- **Keyboard-first.** Command palette (`Ctrl+K`), arrow-key grid navigation, shortcut hints.
-- **Real-time tiering.** WS for symmetric live updates, SSE for append streams, polling for cold data.
-- **OpenAPI codegen contract.** Types generated from backend FastAPI specs (planned).
-- **RBAC defensive.** Frontend hides UI; backend is the authority.
+## Notes
 
-## Performance Budget
-
-- TTI < 3s on cold load
-- Live grid: 1000 rows at 60fps (virtualized)
-- No route bundle > 250 KB gzipped
-- Charts dynamic-imported to avoid bundle bloat
+- `lightweight-charts` is `^5.3.0`: call `chart.addSeries(...)` (not removed v4 helpers).
+- Regenerate API types when FastAPI runs: `npm run generate:api`.
+- `(recommendations)/approve` and WebSocket streaming are `[Pruned / Removed]` per [ADR-0003](../../docs/adr/0003-full-suite-quant-rag-langgraph-gpu.md).

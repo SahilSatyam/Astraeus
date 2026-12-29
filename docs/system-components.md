@@ -1,108 +1,91 @@
 # System Components
 
-Status tags are defined in [architecture-overview.md](architecture-overview.md). Everything below was verified against `main` unless it is tagged `(Planned — E0X)`.
+Status tags are defined in [architecture-overview.md](architecture-overview.md). Reflects `main` (`b759c16`) and the target 3-pillar architecture in [ADR-0003](adr/0003-full-suite-quant-rag-langgraph-gpu.md).
 
 ## Applications
 
-### `apps/api` — FastAPI service `[Current / Live]`
+### `apps/api` — FastAPI CPU-Only Service `[Current / Live]`
 
-- **Purpose:** HTTP interface for market data inspection today, and for portfolio and risk routes in E03.
-- **Entrypoint:** `astraeus_api.main:app`; factory `astraeus_api.app.create_app`.
-- **Mounted routers that belong to v1:** health (`/healthz`, `/readyz`, `/version`), market data (`/md/*`), features (`/features`, read-only). `/metrics` is exposed by the Prometheus instrumentator.
-- **Middleware:** `ProxyHeadersMiddleware` (outermost), `ReadOnlyDemoMiddleware`, `RateLimitMiddleware`, `RequestContextMiddleware`.
-- **Errors:** RFC 7807 `application/problem+json` through `AstraeusError` handlers.
-- **Planned:** `/portfolio/*` routers `(Planned — E03)`. See [api-reference.md](api-reference.md).
+- **Role:** HTTP interface for health, market data, features, and (as M1–M4 land) portfolio, backtests, regime, RAG search, and LangGraph agent runs.
+- **Entrypoint:** `astraeus_api.main:app` (`create_app`).
+- **Middleware (outermost first):** `ProxyHeadersMiddleware`, `ReadOnlyDemoMiddleware`, `RateLimitMiddleware`, `RequestContextMiddleware`.
+- **Target fix `(Planned — M0)`:** Remove direct CUDA `torch` transitive dependency (`astraeus-nlp` / `astraeus-rag` GPU deps) so the `api` image stays `<= 800 MB` CPU-only (`AD-9`).
+- **Prune `(Planned — M0)`:** Delete `routes/recommender.py` (`/reco`). Rebuild `routes/agents.py`, `routes/rag.py`, `routes/altdata.py`, and analytical `routes/hitl.py` across M3–M4.
 
-### `apps/web` — Next.js 16 BFF and UI `[Current / Live]`
+### `apps/web` — Next.js 16 BFF & UI `[Current / Live]`
 
-Active route tree:
+- **Current routes:** `/`, `/data-health`, `/login`, `/api/auth/[...nextauth]`, `/api/health`, `/api/proxy/[...path]` (HS256 JWT minting).
+- **Planned showcase pages:** Portfolio & `cvxpy` Constraint/Stress Studio `(M1)`, Backtest & HMM Regime Lab `(M2)`, Hybrid RAG Filing Search & Eval Viewer `(M3)`, LangGraph Agent Run & Step-Trace Inspector `(M4)`.
 
-| Route | Purpose |
-|-------|---------|
-| `/` | Home with a link to Data Health |
-| `/data-health` | Market data runs, gaps, lineage |
-| `/login` | Credentials sign-in (NextAuth 4) |
-| `/api/auth/[...nextauth]` | NextAuth handlers |
-| `/api/health` | Web health check |
-| `/api/proxy/[...path]` | BFF proxy. Forwards `/${path}` to FastAPI with an HS256 JWT (see [ADR-0001](adr/0001-web-tooling-and-jose-jwt.md)). |
+### `apps/workers` & `gpu-worker` `[Current / needs split in M0, M3]`
 
-Portfolio, import, optimize, stress, and tearsheet pages are `(Planned — E03)`.
+- **`apps/workers` (CPU):** Market data seeding, corporate-action adjustment, gap detection, scheduled backfills (fixing broken imports & omitting `praw`/Alpaca key confusion).
+- **`gpu-worker` `(Planned — M3)`:** Dedicated Compose profile (`gpu`) running Python `3.13` + CUDA PyTorch for **RTX 4050 (6 GB VRAM)** FP16 batch NLP: FinBERT sentiment, `BAAI/bge-base-en-v1.5` embeddings, `BAAI/bge-reranker-base` cross-encoder reranking.
 
-### `apps/workers` — batch CLI `[Current / Live, needs rework]`
+## Libraries — Pillar 1: Classical Quantitative Finance (Full Suite)
 
-`astraeus_workers.main` currently runs long-lived tasks: an outbox relay, a streaming task, and a nightly scheduler. The v1 target is a **one-shot zero-key Yahoo Finance seed job** `(Planned — E02)`.
+| Package | Role & Current Defects to Fix | Milestone |
+|---|---|---|
+| `astraeus_marketdata` | `yahoo`, `polygon`, `alpaca`, `alphavantage`, `fred` adapters; SHA-256 lineage; DLQ; gap detection. *Fix:* geometric dividend adj & `vwap` scaling. | `M1` |
+| `astraeus_universe` | Bitemporal security master & universe. *Fix:* `members()` delisted symbol leak across revisions; deduplicate `instruments`. | `M1` |
+| `astraeus_features` | Feature registry & PIT retrieval. *Fix:* `feature_{group}_{name}` resolution, valid Postgres `as_of` SQL, read adjusted bars. | `M1` |
+| `astraeus_portfolio` | **Core engine:** `mvo`, `black_litterman`, `cvar`, `risk_parity` (ERC/HRP), 8 constraints, Ledoit-Wolf/factor cov, hist/param/MC/t-copula VaR/CVaR, 4 stress scenarios, Brinson-Fachler, FF5+MOM OLS (Newey-West), PDF/report builders. *Fix:* zeroed `_estimate_asset_betas()`, VaR scale mismatch, disable `FallbackExecutor` (`INV-5`), add dual/shadow-price diagnostics, drop unused `celery` dep. | `M1` |
+| `astraeus_strategy` | Vectorized & event-driven backtesting, strategies, PSR/DSR metrics. *Fix:* `Momentum12_1` returning `{}`, `on_bar()` returning `[]`, NAV-relative cost denominator, PSR/DSR `sqrt(252)` & kurtosis double-subtraction, walk-forward / purged CV. | `M2` |
+| `astraeus_regime` | HMM regime detector. *Fix:* chronological observation sort, full-sequence inference using `transmat_`, sign-aligned state labeling. | `M2` |
+| `astraeus_ensemble` | Signal combination. *Decision in M2:* wire deterministically into `strategy` comparisons or fold into `strategy`. | `M2` |
 
-## Libraries
+## Libraries — Pillar 2: GPU NLP & Bitemporal Hybrid RAG
 
-### Core engine: `libs/portfolio` (`astraeus_portfolio`) `[Current / Live as a library]`
+| Package | Role & Current Defects to Fix | Milestone |
+|---|---|---|
+| `astraeus_entities` | Entity master & ticker/CIK aliasing. | `M3` |
+| `astraeus_altdata` | SEC EDGAR filing ingestion (10-K/10-Q/8-K) & news. *Fix:* download full filing text (not 4 metadata headers!), preserve true SEC filing acceptance `knowledge_ts` (`INV-2`). | `M3` |
+| `astraeus_nlp` | Cleaner, chunker, spaCy NER, FinBERT sentiment, `bge-base-en-v1.5` embeddings, `bge-reranker-base` reranker, `<untrusted_data>` XML prompt sandboxing. *Remove:* optional `topics` extra (BERTopic/UMAP/HDBSCAN). *Fix:* write `entity_mention` rows & run FP16 on RTX 4050. | `M3` |
+| `astraeus_rag` | Hybrid BM25 (`GIN` FTS) + dense vector (`pgvector` HNSW) + RRF + cross-encoder rerank. *Fix:* `_bm25_search` `doc_id`→`chunk_id` join, wire active embedder, enforce `knowledge_ts <= as_of`, add reproducible Recall@k / MRR / faithfulness eval suite (`INV-9`). | `M3` |
 
-The crown jewel. Pure `cvxpy`, NumPy, and SciPy math with no API wiring yet.
+## Libraries — Pillar 3: Bounded Multi-Agent Orchestration
 
-| Area | Modules |
-|------|---------|
-| Optimizers | `mvo` (`MeanVarianceOptimizer`), `black_litterman`, `cvar` (`CVaROptimizer`), `risk_parity` (`RiskParityOptimizer`, ERC). HRP support lives in `risk_parity.py` and `risk/clustering.py`. |
-| Constraints (8) | `beta`, `box`, `concentration`, `factor_neutral`, `liquidity`, `sector`, `tracking_error`, `turnover` |
-| Covariance | `sample`, `ledoit_wolf`, `factor_model` |
-| Risk | `risk/var_cvar.py` (historical, parametric, Monte Carlo VaR/CVaR), `risk/clustering.py`, `risk/validation.py` |
-| Stress scenarios (4) | `gfc_2008`, `covid_2020`, `rate_shock`, `flash_crash` |
-| Attribution | `brinson` (Brinson-Fachler), `factor_model` (factor regression), `runner` |
-| Reporting | `risk_report`, `attribution_report`, `exposure`, `pdf` (`DailyReportRenderer`) |
-| Orchestration | `daily_job`, `pit`, `replay`, `tasks` (not wired to the API) |
+| Package | Role & Current Defects to Fix | Milestone |
+|---|---|---|
+| `astraeus_agent_runtime` | **Target:** **LangGraph** state machine + **`PostgresSaver`** checkpointer (`AD-8`), `LLMProvider` (Ollama 3B–4B Q4_K_M / cloud API / replay fixtures), real deterministic quant & RAG tools (zero stubs!), step/cost caps, verifier node enforcing `INV-8`, analytical HITL interrupt. *Fix:* replace custom Python loop, delete 18 stub tools, fix `step_id` cost accounting, wire Postgres persistence. | `M4` |
 
-Caveats to resolve in E03:
+## Shared Platform Libraries `[Current / Live]`
 
-- `optimizers/fallback.py` implements a constraint-relaxation `FallbackExecutor` whose default action is `HOLD_PRIOR`. `INV-5` requires surfacing raw solver status without substituting weights. The studio must not route user solves through it.
-- Known math defects from the baseline (zeroed asset betas in `run_factor_attribution`, VaR percent-versus-fraction scale) are scheduled for E03.
+`astraeus_domain`, `astraeus_contracts` (`AD-6`), `astraeus_config`, `astraeus_auth`, `astraeus_db`, `astraeus_observability`.
 
-### Data and platform libraries `[Current / Live]`
+## Pruned / Non-Goals `[Pruned / Removed]`
 
-| Package | Role |
-|---------|------|
-| `astraeus_marketdata` | Adapters (`yahoo`, `polygon`, `alpaca`, `alphavantage`, `fred`), ingestion with SHA-256 payload hashing and `data_lineage`, DLQ, gap detection, `adjustments.py`, exchange calendars |
-| `astraeus_universe` | Bitemporal security master and universe membership |
-| `astraeus_features` | Feature registry, point-in-time retrieval, factor inputs |
-| `astraeus_domain` | Identifiers and exceptions |
-| `astraeus_contracts` | Shared Pydantic DTOs and `ProblemDetails` |
-| `astraeus_config` | `ASTRAEUS_*` settings and the `Environment` enum (`local`, `ci`, `staging`, `prod`) |
-| `astraeus_auth` | HS256 JWT validation, `Role` (`VIEWER`, `ANALYST`, `OPERATOR`, `SERVICE`), `public_paths` slash-boundary matching |
-| `astraeus_db` | Async SQLAlchemy engines and Alembic migrations (run from `libs/db/`) |
-| `astraeus_observability` | `structlog` setup, OpenTelemetry tracing |
+- `libs/recommender` + `apps/api/routes/recommender.py` (opaque buy/sell picks; violates `INV-1`).
+- `BERTopic` / `UMAP` / `HDBSCAN` / `topic_refit.py`.
+- `redis` and `minio` clients/services and `celery` dependency in `libs/portfolio`.
+- Live/paper trading, OMS, brokers, kill-switches, reconciliation workers.
+- Legacy unbacked placeholder web shells.
 
-## Pruned & Deferred Scope
-
-Do not build on these. They remain on `main` only until their removal lands.
-
-| Module | Tag | Disposition |
-|--------|-----|-------------|
-| `libs/agent_runtime` | `[Pruned / Removed]` | Delete in E01 Story 3 (`AD-1`) |
-| `libs/recommender` | `[Pruned / Removed]` | Delete in E01 Story 3 |
-| `libs/ensemble` | `[Pruned / Removed]` | Delete in E01 Story 3 |
-| `libs/rag` | `[Pruned / Removed]` | Decouple from core API in E01 Story 3; fate of an optional `ai` extra is `OQ-1` |
-| `libs/nlp` | `[Pruned / Removed]` | Same as `libs/rag` |
-| `libs/altdata` | `[Pruned / Removed]` | Same as `libs/rag` |
-| `libs/entities` | `[Pruned / Removed]` | Same as `libs/rag` |
-| `apps/api` routers `agents`, `altdata`, `hitl`, `rag`, `recommender` | `[Pruned / Removed]` | Still mounted in `create_app` today. Delete in E01 Story 3. |
-| `apps/workers` `altdata_ingest`, `nlp_worker`, `topic_refit`, `streaming` | `[Pruned / Removed]` | Delete or archive. Streaming is `[Deferred]` (`OQ-2`). |
-| `libs/strategy` | `[Deferred]` | Backtest engines and strategies. Frozen post-v1 (E04). |
-| `libs/regime` | `[Deferred]` | HMM regime detection. Frozen post-v1 (E04). |
-
-Other pre-pivot infrastructure still present in `infra/docker/` is described in [deployment-architecture.md](deployment-architecture.md).
-
-## Dependency Direction
+## Dependency Direction (Target)
 
 ```mermaid
 flowchart TD
-    API["apps/api"] -.->|"Planned — E03"| PORT["astraeus_portfolio"]
-    API --> MD["astraeus_marketdata"]
-    API --> FEAT["astraeus_features"]
-    API --> AUTH["astraeus_auth"]
-    API --> CON["astraeus_contracts"]
-    FEAT --> UNI["astraeus_universe"]
-    MD --> DB["astraeus_db"]
+    WEB["apps/web"] -.->|"HTTP via /api/proxy/*"| API["apps/api (CPU-only)"]
+    API --> PORT["portfolio"]
+    API --> STRAT["strategy"]
+    API --> REG["regime"]
+    API --> MD["marketdata"]
+    API --> FEAT["features"]
+    API --> RAG["rag (SQL/pgvector query mode)"]
+    API --> AGT["agent_runtime (LangGraph)"]
+    AGT --> PORT
+    AGT --> STRAT
+    AGT --> RAG
+    GPUW["gpu-worker (CUDA torch, RTX 4050)"] --> ALT["altdata"]
+    GPUW --> NLP["nlp (FinBERT, BGE, reranker)"]
+    GPUW --> RAG
+    NLP --> ENT["entities"]
+    FEAT --> UNI["universe"]
+    MD --> DB["db"]
     UNI --> DB
-    PORT --> DOM["astraeus_domain"]
-    WRK["apps/workers"] --> MD
-    WEB["apps/web"] -.->|"HTTP via BFF proxy"| API
+    RAG --> DB
+    AGT --> DB
+    PORT --> DOM["domain"]
 ```
 
-`scripts/import_audit.py` enforces import boundaries in CI.
+`scripts/import_audit.py` enforces import boundaries in CI (widened in M0 to guard against CUDA `torch` leaking into `apps/api` and any trading/broker imports).

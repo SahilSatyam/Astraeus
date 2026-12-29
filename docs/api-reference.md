@@ -1,95 +1,87 @@
 # API Reference
 
-Status tags are defined in [architecture-overview.md](architecture-overview.md). The **Live Endpoints** section was verified against `apps/api/astraeus_api/app.py` and `apps/api/astraeus_api/routes/` on `main`. The OpenAPI schema at `/docs` and `/openapi.json` is authoritative if it disagrees with this page.
+Status tags are defined in [architecture-overview.md](architecture-overview.md). FastAPI OpenAPI (`/docs`, `/openapi.json`) is authoritative when running.
 
 ## Conventions
 
 ### Pathing (`AD-4`)
 
-FastAPI mounts routers **unprefixed**: `/md`, `/features`, `/healthz`. In production, Caddy exposes the API at `/api/v1/*` and strips that prefix with `handle_path` before forwarding to `api:8000`. `/api/auth/*` goes to `web:3000` (NextAuth). The Caddy change is `(Planned — E05)`. The current `infra/docker/caddy/Caddyfile` does not strip the prefix and does not route `/api/auth/*` to the web app.
+FastAPI mounts routers **unprefixed** (`/md`, `/features`, `/portfolio`, `/backtests`, `/regime`, `/rag`, `/agents`, `/healthz`). In production, Caddy exposes `/api/v1/*` and strips that prefix with `handle_path` before forwarding to `api:8000`; `/api/auth/*` goes to `web:3000` (NextAuth). Caddy config updates are `(Planned — M5)`.
 
-Browsers never call FastAPI directly. They call the Next.js BFF at `/api/proxy/*`, which forwards `/${path}` to FastAPI.
+Browsers never call FastAPI directly — they call `/api/proxy/*`, which mints short-lived HS256 JWTs (`<= 300 s`).
 
-### Authentication (`INV-3`)
+### Authentication & RBAC (`INV-3`)
 
 - Header: `Authorization: Bearer <JWT>`, HS256, `iss=astraeus`, `aud=astraeus-api`.
-- The BFF proxy mints tokens valid for 300 seconds or less. Service tokens last 24 hours (`ASTRAEUS_AUTH_SERVICE_TOKEN_EXPIRE_SECONDS`).
-- Roles: `VIEWER`, `ANALYST`, `OPERATOR`, `SERVICE`. Mutations require `OPERATOR` or `SERVICE` unless a route says otherwise.
+- Roles: `VIEWER`, `ANALYST`, `OPERATOR`, `SERVICE`.
 - Outside `local`, startup fails if `ASTRAEUS_AUTH_ENABLED=false`.
-- Public paths (matched on a slash boundary): `/health`, `/healthz`, `/readyz`, `/version`, `/metrics`, `/health/live`, `/health/ready`, `/docs`, `/openapi.json`.
+- Public paths (slash-boundary matched): `/health`, `/healthz`, `/readyz`, `/version`, `/metrics`, `/health/live`, `/health/ready`, `/docs`, `/openapi.json`.
 
-### `READ_ONLY_DEMO` (`INV-7`)
+### `READ_ONLY_DEMO` (`INV-7`, `AD-5`)
 
-With `ASTRAEUS_READ_ONLY_DEMO=true`, `POST`, `PUT`, `PATCH`, and `DELETE` to any non-health path return `403` with `code: astraeus.api.read_only_demo`. Anonymous `GET` and `HEAD` resolve as `Role.VIEWER`.
+With `ASTRAEUS_READ_ONLY_DEMO=true`:
+- `POST`, `PUT`, `PATCH`, `DELETE` to non-health paths return `403` (`code: astraeus.api.read_only_demo`).
+- Anonymous `GET` and `HEAD` resolve as `Role.VIEWER` so evaluators can browse **pre-seeded, persisted artifacts across all three pillars** (data health, portfolio tearsheets, backtests, regime snapshots, RAG traces with citations, and LangGraph agent run transcripts).
+- No arbitrary LLM calls or DB writes occur on the public demo.
 
-### Errors
+### Errors & Rate Limiting
 
-All errors use RFC 7807 `application/problem+json` (`ProblemDetails`): `type`, `title`, `status`, `detail`, `code`, `instance`, `trace_id`.
-
-### Rate limiting
-
-`RateLimitMiddleware` keys on the client IP after `ProxyHeadersMiddleware` resolves it. Limits are configured through `ASTRAEUS_RATE_LIMIT_*` variables. `429` is returned when exceeded.
+- All errors return RFC 7807 `application/problem+json` (`type`, `title`, `status`, `detail`, `code`, `instance`, `trace_id`).
+- `RateLimitMiddleware` keys on client IP after `ProxyHeadersMiddleware` (`AD-3`).
 
 ## Live Endpoints `[Current / Live]`
 
-### Health and operations
+### Health & Operations
 
 | Method | Path | Auth | Notes |
-|--------|------|------|-------|
+|---|---|---|---|
 | `GET` | `/healthz` | public | Liveness |
-| `GET` | `/readyz` | public | Readiness; checks database connectivity; `503` when unhealthy |
+| `GET` | `/readyz` | public | DB connectivity check; `503` when unhealthy |
 | `GET` | `/version` | public | Service version metadata |
-| `GET` | `/metrics` | public | Prometheus scrape endpoint (not in OpenAPI schema) |
+| `GET` | `/metrics` | public | Prometheus scrape endpoint (excluded from OpenAPI) |
 
-### Market data (`/md`)
+### Market Data (`/md`)
 
 | Method | Path | Auth | Purpose |
-|--------|------|------|---------|
-| `POST` | `/md/backfill` | `OPERATOR` or `SERVICE` | Trigger a backfill run |
-| `GET` | `/md/runs` | authenticated | List recent runs |
-| `GET` | `/md/runs/{run_id}` | authenticated | Run status |
-| `GET` | `/md/lineage` | authenticated | Query data lineage |
-| `GET` | `/md/gaps` | authenticated | List detected data gaps |
+|---|---|---|---|
+| `POST` | `/md/backfill` | `OPERATOR` / `SERVICE` | Trigger backfill run |
+| `GET` | `/md/runs`, `/md/runs/{run_id}` | authenticated | List / inspect backfill runs |
+| `GET` | `/md/lineage` | authenticated | Data lineage records (SHA-256 hashes) |
+| `GET` | `/md/gaps` | authenticated | Detected missing sessions |
 | `GET` | `/md/bars` | authenticated | Query stored bars |
-| `GET` | `/md/dlq` | authenticated | List dead-letter entries |
-| `POST` | `/md/replay` | `OPERATOR` or `SERVICE` | Replay data from the outbox |
+| `GET` | `/md/dlq` | authenticated | Dead-letter entries |
+| `POST` | `/md/replay` | `OPERATOR` / `SERVICE` | Replay ingestion |
 
 ### Features (`/features`, read-only)
 
 | Method | Path | Auth | Purpose |
-|--------|------|------|---------|
-| `GET` | `/features` | authenticated | List registered features |
-| `GET` | `/features/{name}` | authenticated | Feature details |
-| `GET` | `/features/{name}/runs` | authenticated | List materialization runs |
+|---|---|---|---|
+| `GET` | `/features`, `/features/{name}`, `/features/{name}/runs` | authenticated | List / inspect features & materialization runs |
 
-The two former dynamic-SQL routes (feature registration and feature backfill) were deleted (`INV-4`). No `/features` route accepts DDL or DML.
+Dynamic SQL DDL/DML routes were deleted (`INV-4`).
 
-## Planned v1 Endpoints `(Planned — E02, E03)`
+### Legacy / Transition Routers on `main`
 
-Not mounted today. Shapes are indicative; the E03 architecture epic fixes them.
+- `/rag` and `/agents` routes exist on `main` today (`apps/api/astraeus_api/routes/rag.py`, `agents.py`, `altdata.py`, `hitl.py`) with **baseline defects** (stub tools, in-memory run loss, wrong BM25 join). They are being **rebuilt cleanly** in M3–M4 — not deleted.
+- `/reco` (`apps/api/astraeus_api/routes/recommender.py`) is **`[Pruned / Removed]`** — delete in M0 (`INV-1`).
 
-| Epic | Method and path | Purpose |
-|------|-----------------|---------|
-| E02 | `GET /md/universe` or equivalent | Point-in-time universe members for an `as_of` |
-| E03 | `POST /portfolio/holdings` | Import CSV or JSON holdings (`PortfolioHoldings`) |
-| E03 | `POST /portfolio/optimize` | Run `MVO`, `Black-Litterman`, `CVaR`, `HRP`, or `ERC` with the 8 constraint groups. Returns an `OptimizationRun` with the raw solver status. Solve budget: 3 s solver limit, 8 s outer timeout (`AD-7`). |
-| E03 | `POST /portfolio/stress` | Apply `gfc_2008`, `covid_2020`, `rate_shock`, `flash_crash` overlays |
-| E03 | `POST /portfolio/risk` | Historical, parametric, and Monte Carlo VaR/CVaR |
-| E03 | `POST /portfolio/attribution` | Brinson-Fachler and factor attribution |
-| E03 | `GET /portfolio/tearsheet/{run_id}` | Reproducible HTML or PDF export |
+## Target Pillar Endpoints `(Planned — M1..M4)`
 
-On `infeasible`, `unbounded`, or `solver_error`, the response carries the raw status and no weights (`INV-5`).
-
-## Pruned / Non-Goals
-
-These routers are still mounted by `create_app` on `main` and are **scheduled for deletion in E01 Story 3**. Do not integrate with them.
-
-| Prefix | Origin | Status |
-|--------|--------|--------|
-| `/agents` | Multi-agent runs | `[Pruned / Removed]` (pending deletion) |
-| `/altdata` | Alternative-data ingestion | `[Pruned / Removed]` (pending deletion) |
-| `/rag` | Retrieval | `[Pruned / Removed]` (pending deletion) |
-| `/reco` | Recommender | `[Pruned / Removed]` (pending deletion) |
-| human-in-the-loop approval routes | Approval queue | `[Pruned / Removed]` (pending deletion) |
-
-No order submission, broker, or trading routes exist or will be added (`INV-1`).
+| Milestone | Method & Path | Purpose |
+|---|---|---|
+| **M1** | `GET /md/universe` | PIT universe members for `as_of` (`INV-2`) |
+| **M1** | `POST /portfolio/holdings`, `GET /portfolio/holdings/{id}` | Import / inspect CSV or JSON holdings |
+| **M1** | `POST /portfolio/optimize`, `GET /portfolio/runs/{run_id}` | `MVO`, `Black-Litterman`, `CVaR`, `HRP`, `ERC` + 8 constraints + dual/shadow-price diagnostics; raw solver status (`INV-5`, `AD-7`) |
+| **M1** | `POST /portfolio/stress` | `gfc_2008`, `covid_2020`, `rate_shock`, `flash_crash` overlays |
+| **M1** | `POST /portfolio/risk` | Historical, parametric, Monte Carlo / t-copula VaR & CVaR |
+| **M1** | `POST /portfolio/attribution` | Brinson-Fachler & FF5+MOM (Newey-West HAC) |
+| **M1** | `GET /portfolio/tearsheet/{run_id}` | Reproducible HTML/PDF tearsheet |
+| **M2** | `POST /backtests/run`, `GET /backtests`, `GET /backtests/{id}` | Cost-honest vectorized/event-driven backtest, walk-forward / purged CV, corrected PSR/DSR |
+| **M2** | `POST /regime/fit`, `GET /regime/snapshots` | Chronological HMM regime detection & posteriors |
+| **M3** | `POST /rag/search` | Hybrid BM25 + `pgvector` HNSW + RRF + cross-encoder rerank, PIT `as_of` filtered |
+| **M3** | `GET /rag/documents`, `GET /rag/documents/{id}/chunks`, `GET /rag/evals` | Inspect EDGAR corpus, `chunk_id` provenance, and committed Recall@k / MRR benchmarks |
+| **M3** | `POST /altdata/ingest` | Queue SEC EDGAR / news ingestion for `gpu-worker` |
+| **M4** | `POST /agents/runs` | Launch persisted **LangGraph** research run (`PostgresSaver`, step/cost caps) |
+| **M4** | `GET /agents/runs`, `GET /agents/runs/{run_id}` | List / inspect persisted run, checkpoint state, tool calls, citations (`INV-8`) |
+| **M4** | `GET /agents/runs/{run_id}/events` | SSE stream of real graph node transitions & token/cost telemetry |
+| **M4** | `POST /agents/runs/{run_id}/resume` | Analytical HITL interrupt resume (never trade execution, `INV-1`) |

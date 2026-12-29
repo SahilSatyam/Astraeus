@@ -24,3 +24,7 @@ Update `apps/web/package.json` and `apps/web/package-lock.json` to:
 - `vitest`, `eslint`, `tsc --noEmit`, and `next build` run cleanly in `apps/web`.
 - The BFF proxy relies on an explicit, version-locked `jose` dependency aligned with `next-auth`.
 - Upgrading to TypeScript 6+ or `jose` 5+ later remains straightforward once `@typescript-eslint/typescript-estree` and `next-auth` support them.
+
+## Post-Decision Note (2026-12-29)
+
+- Dependabot subsequently bumped `vite` from `^7` to `^8` (`9ce91e8`, still within `vitest@5.1.2`'s peer range `^6.4.0 || ^7.0.0 || ^8.0.0`) and `next` from `16.4.6` to `16.5.1` (`e57db65`). `typescript` remains pinned at `^5.9.3` and `jose` at `^4.15.9`. See [technology-stack.md](../technology-stack.md) for current manifest versions.

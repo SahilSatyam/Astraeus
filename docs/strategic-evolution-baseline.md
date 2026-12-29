@@ -1,6 +1,6 @@
 # Astraeus — Strategic Evolution & Technical Baseline
 
-> **Historical document.** This is the 2026-12-05 pre-discovery audit baseline. Its findings describe `main` as of that date, and several have since been fixed (E01 Stories 1 and 2 are merged). Its target architecture is superseded by [ADR-0002](adr/0002-cvxpy-constraint-stress-studio-pivot.md) and [architecture-overview.md](architecture-overview.md). Do not treat it as current state.
+> **Historical document.** This is the 2026-12-05 pre-realignment codebase defect audit. Its **code defect findings** remain the authoritative checklist for M0–M4 repairs, while its target architecture and pruning list are superseded by [ADR-0003](adr/0003-full-suite-quant-rag-langgraph-gpu.md) and [architecture-overview.md](architecture-overview.md). (The `company/decisions/2026-12-05-analysis-only-scope.md` file cited below was removed in PR #148; its analysis-only policy carries forward in `company/decisions/2026-12-29-resume-flagship-architecture.md`.) Do not treat the 2026-12-05/06 target architecture sections as current state.
 
 > **Date:** 2026-12-05  
 > **Owner:** SahilSatyam (`company/founder.md`)  
