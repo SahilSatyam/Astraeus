@@ -48,7 +48,7 @@ astraeus-workers = { workspace = true }
 target-version = "py314"
 line-length = 100
 src = ["apps", "libs"]
-extend-exclude = ["**/migrations/versions", "_bmad", "graphify-out"]
+extend-exclude = ["**/migrations/versions", "graphify-out"]
 
 [tool.ruff.lint]
 select = [

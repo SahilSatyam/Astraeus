@@ -1,6 +1,6 @@
 # Astraeus — Strategic Evolution & Technical Baseline
 
-> **Historical document.** This is the 2026-12-05 pre-discovery audit baseline. Its findings describe `main` as of that date, and several have since been fixed (E01 Stories 1 and 2 are merged). Its target architecture is superseded by [ADR-0002](adr/0002-cvxpy-constraint-stress-studio-pivot.md) and `_bmad-output/initiative-astraeus-v1/arch-spine-astraeus-v1/arch-spine-astraeus-v1.md`. Do not treat it as current state.
+> **Historical document.** This is the 2026-12-05 pre-discovery audit baseline. Its findings describe `main` as of that date, and several have since been fixed (E01 Stories 1 and 2 are merged). Its target architecture is superseded by [ADR-0002](adr/0002-cvxpy-constraint-stress-studio-pivot.md) and [architecture-overview.md](architecture-overview.md). Do not treat it as current state.
 
 > **Date:** 2026-12-05  
 > **Owner:** SahilSatyam (`company/founder.md`)  
@@ -83,7 +83,7 @@ All findings below are **verified facts** from direct read-only inspection and t
   - `StreamingWorker` (5 hardcoded tickers) / `OutboxRelay` spin-loop (defer real-time streaming until needed)
   - 8 empty placeholder UI routes in `apps/web`, unused `celery` dependency in `libs/portfolio`, `graphify-out/` (21 MB untracked artifact), and fabricated claims in `README.md` / stale `docs/api-reference.md`
   - Multi-GB CUDA `torch`/`transformers` from core `apps/api` dependencies (move NLP/RAG behind an optional `ai` extra / Compose profile)
-- **Exclude from Docker builds (do not delete active tooling):** Add root `.dockerignore` excluding `.git`, `.venv`, `node_modules`, `graphify-out`, `_bmad`, `_bmad-output`.
+- **Exclude from Docker builds (do not delete active tooling):** Add root `.dockerignore` excluding `.git`, `.venv`, `node_modules`, `graphify-out`.
 
 ### Target Architecture (Clone-to-Insight in < 5 Minutes)
 - **Runtime Topology:** Single-VPS / Laptop-friendly Docker Compose (`Next.js 16` + `FastAPI` + `Worker` + `Postgres 16 / TimescaleDB / pgvector` + `Redis` + `Caddy` in prod).
@@ -107,19 +107,10 @@ Regardless of final product/UX wedge adjustments, Stage 0 stabilization is unive
 
 Before building new Stage 2/3 product features or UI workflows, settle these gaps in fresh specialist sessions:
 
-1. **Market & Competitor White Space *(Route to Mary — `/bmad-agent-analyst`)*:**
+1. **Market & Competitor White Space:**
    - How does a self-hosted `FastAPI + Next.js + cvxpy` workbench differentiate against what solo quants already clone/install (`OpenBB`, `QuantConnect Lean`, `VectorBT`, `Riskfolio-Lib`, `QuantStats`, `PyPortfolioOpt`, `Zipline`)?
-2. **Solo-Tool Friction vs. Resume-Hero Stack *(Route to John — `/bmad-agent-pm` or Nadia — `/bmad-founder-agent-advisor`)*:**
+2. **Solo-Tool Friction vs. Resume-Hero Stack:**
    - Solo developers can `pip install` portfolio/backtest libs into Jupyter in 60 seconds. What specific job-to-be-done justifies running `Next.js + FastAPI + TimescaleDB + Redis` locally, and how should the Python library interface vs. web terminal be prioritized?
    - Does the optional 1-call EDGAR RAG brief add genuine differentiation for solo quants, or should AI/NLP be cut from v1 completely?
-3. **First-Run & Analyst Workflow UX *(Route to Sally — `/bmad-agent-ux-designer`)*:**
-   - Once John settles v1 scope, design the exact `< 5 min` `Clone -> Seed -> CSV Import / Portfolio Tearsheet` user journey.
-
----
-
-## 7. Backlog Governance Note
-
-- `_bmad-output/` currently contains no active initiative or epic container.
-- Once ready to execute, initialize either:
-  - A thin **Repo Stabilization & Pruning** epic under `_bmad-output/` immediately for Section 5 work, or
-  - A full **Product Initiative** under `_bmad-output/` once Mary and John/Nadia settle Section 6.
+3. **First-Run & Analyst Workflow UX:**
+   - Once v1 scope is settled, design the exact `< 5 min` `Clone -> Seed -> CSV Import / Portfolio Tearsheet` user journey.

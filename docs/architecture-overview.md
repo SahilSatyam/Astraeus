@@ -21,7 +21,7 @@ Astraeus is a **Local-First Interactive `cvxpy` Constraint & Portfolio Stress-Te
 | E05 | Single-command ops and `READ_ONLY_DEMO` | Demo guard middleware is `[Current / Live]`. Compose, Caddy, backup, and migration-on-start changes are `(Planned — E05)`. |
 | E04 | Backtest and HMM regime lab | `[Deferred]` post-v1. |
 
-Build order is E01 → E02 → E03 → E05. The initiative, PRD, and OKRs live in `_bmad-output/initiative-astraeus-v1/`.
+Build order is E01 → E02 → E03 → E05.
 
 ## Goals and Targets
 
@@ -58,7 +58,7 @@ The OKR bands below are proposed targets from the PRD. They are not measured res
 | `AD-6` | `libs/contracts` imports `datetime`, `date`, and `Decimal` unconditionally. |
 | `AD-7` | `cvxpy` solves use `asyncio.to_thread` with a 3 s solver limit and 8 s outer timeout. Raw status is persisted. |
 
-Invariants `INV-1`..`INV-7` are defined in `_bmad-output/initiative-astraeus-v1/prd-astraeus-v1/prd-astraeus-v1.md`.
+Invariants `INV-1`..`INV-7` originated in the retired PRD (`prd-astraeus-v1.md`, removed from the repo); the active ones are summarized above and in [ADR-0002](adr/0002-cvxpy-constraint-stress-studio-pivot.md).
 
 ## System Context
 
