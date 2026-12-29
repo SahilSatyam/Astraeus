@@ -43,5 +43,6 @@ npm run test:e2e                              # Playwright
 ## Notes
 
 - `lightweight-charts` is `^5.3.0`: call `chart.addSeries(...)` (not removed v4 helpers).
+- Follow three-layer tokens and component state specs in [`docs/design-system.md`](../../docs/design-system.md) (never hardcode hex values inside components).
 - Regenerate API types when FastAPI runs: `npm run generate:api`.
 - `(recommendations)/approve` and WebSocket streaming are `[Pruned / Removed]` per [ADR-0003](../../docs/adr/0003-full-suite-quant-rag-langgraph-gpu.md).

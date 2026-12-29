@@ -44,7 +44,7 @@ Astraeus is a strictly analysis-only **Quantitative Research, GPU Hybrid RAG/NLP
 | `AD-6` | `libs/contracts` imports `datetime`, `date`, and `Decimal` unconditionally at module level (never inside `if TYPE_CHECKING:`). |
 | `AD-7` | `cvxpy` solves run via `asyncio.to_thread` with a 3 s solver limit and 8 s outer timeout; raw status is persisted and returned. |
 | `AD-8` | Multi-agent orchestration uses **LangGraph** with `PostgresSaver` checkpoints (not CrewAI or A2A). |
-| `AD-9` | **Slim API / GPU Worker split:** `apps/api` stays CPU-only; CUDA PyTorch models (FinBERT, BGE embedder, cross-encoder reranker) run in `gpu-worker` (Compose profile `gpu`) sized for RTX 4050 (6 GB VRAM). Synthesis LLM runs via `LLMProvider` (Ollama 3B–4B Q4_K_M / cloud API / replay fixtures). |
+| `AD-9` | **Slim API / GPU Worker split:** `apps/api` stays CPU-only; CUDA PyTorch models (FinBERT, `BAAI/bge-base-en-v1.5` locked `768-d`, `BAAI/bge-reranker-base`) run in `gpu-worker` (`--profile gpu`) sized for RTX 4050 (6 GB VRAM). Query-time embed/rerank calls `gpu-worker` over internal HTTP (`/internal/embed`, `/internal/rerank`) with explicit `bm25_fallback` when offline; async batch jobs use PostgreSQL `gpu_jobs` (`SKIP LOCKED`). Synthesis LLM runs via `LLMProvider` (Ollama 3B–4B Q4_K_M / cloud API / replay). |
 | `AD-10` | Pin the entire Python workspace to **Python `3.13`** (`>=3.13,<3.14`). |
 
 ## Invariants (`INV-1`..`INV-9`)
@@ -71,7 +71,8 @@ flowchart LR
     Web -->|"HS256 JWT <= 300 s"| API
     API --> PG[("PostgreSQL 16\nTimescaleDB + pgvector")]
     API -->|"LangGraph + PostgresSaver"| LLM["LLMProvider\n(Ollama / Cloud API / Replay)"]
-    GPU["gpu-worker (profile: gpu)\nRTX 4050 6 GB FP16"] -->|"FinBERT, BGE, reranker"| PG
+    API -.->|"internal HTTP: /internal/embed, /rerank"| GPU["gpu-worker (profile: gpu)\nRTX 4050 6 GB FP16"]
+    GPU -->|"FinBERT, BGE 768-d, SKIP LOCKED jobs"| PG
     YF["Yahoo / Polygon / Alpaca / FRED"] -->|"bars & macro"| Seed["apps/workers"]
     EDGAR["SEC EDGAR 10-K/10-Q/8-K"] -->|"PIT filings"| GPU
     Seed --> PG
@@ -88,22 +89,23 @@ flowchart TD
         Web["web: Next.js 16, React 19"]
         API["api: FastAPI, Python 3.13, CPU-only"]
         Seed["workers: market data seed & backfills"]
-        PG[("postgres: timescale/timescaledb-ha:pg16\n(TimescaleDB + pgvector)")]
+        PG[("postgres: timescale/timescaledb-ha:pg16\n(TimescaleDB + pgvector 768-d + gpu_jobs)")]
     end
     subgraph GPUProfiles["Optional Local GPU Profiles (RTX 4050 6 GB)"]
-        GPUW["gpu-worker: CUDA torch, FinBERT, BGE, reranker"]
+        GPUW["gpu-worker: CUDA torch, FinBERT, BGE 768-d, reranker"]
         Ollama["ollama: local 3B-4B Q4_K_M synthesis LLM"]
     end
     Caddy --> Web
     Caddy --> API
     Web --> API
     API --> PG
+    API -.->|"internal /internal/embed, /rerank"| GPUW
     Seed --> PG
     GPUW --> PG
     API -.->|"optional HTTP"| Ollama
 ```
 
-Observability (`structlog`, OpenTelemetry, Prometheus `/metrics`) is described in [observability.md](observability.md).
+Observability (`structlog`, OpenTelemetry, Prometheus `/metrics`) is described in [observability.md](observability.md). UI tokens and state specs live in [design-system.md](design-system.md).
 
 ## API Request Lifecycle `[Current / Live]`
 

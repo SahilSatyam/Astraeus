@@ -55,7 +55,10 @@ Shortcuts: `make migrate`, `make downgrade`, `make revision MSG="add foo"`. Auto
 
 - **M1 (Portfolio Studio):** `portfolio_holdings`, `optimization_runs` (objective, constraints JSON, raw solver status, duals, weights only when `optimal`), `risk_tearsheets` (or reconciled onto existing phase 4 tables).
 - **M2 (Backtest & Regime):** `backtest_runs` (params, NAV ledger, costs, corrected PSR/DSR), `regime_snapshots` (chronological HMM posteriors & labels).
-- **M3 (RAG Evals):** `rag_eval_runs` (corpus version, Recall@k, MRR, citation faithfulness — linked from reproducible eval script).
+- **M3 (GPU Queue & RAG Evals):**
+  - `document_chunk.embedding` locked to **`vector(768)`** (`BAAI/bge-base-en-v1.5`, single canonical dimension; replaces legacy `384-d` default).
+  - **`gpu_jobs`** PostgreSQL queue table (`id`, `job_type` [`edgar_ingest | embed_batch | sentiment_batch | rag_eval`], `status` [`queued | running | completed | failed | dead`], `payload_json`, `attempts`, `max_attempts`, `lease_expires_at`, `locked_by`, `error_detail`, `created_at`, `updated_at`), claimed atomically via `SELECT ... FOR UPDATE SKIP LOCKED` — replaces Redis/Celery (`AD-2`, `AD-9`).
+  - `rag_eval_runs` (corpus version, Recall@k, MRR, citation faithfulness — linked from reproducible eval script).
 - **M4 (LangGraph):** LangGraph **`PostgresSaver`** tables (`checkpoints`, `checkpoint_blobs`, `checkpoint_writes`) via `langgraph-checkpoint-postgres`, linked by `thread_id` to `agent_runs`.
 - **Auth (Single-Operator Credentials):** Explicitly define operator login persistence / env-hashed credential bootstrap in M0 (currently missing from schema docs; see [security-architecture.md](security-architecture.md)).
 

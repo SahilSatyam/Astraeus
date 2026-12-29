@@ -78,9 +78,10 @@ Dynamic SQL DDL/DML routes were deleted (`INV-4`).
 | **M1** | `GET /portfolio/tearsheet/{run_id}` | Reproducible HTML/PDF tearsheet |
 | **M2** | `POST /backtests/run`, `GET /backtests`, `GET /backtests/{id}` | Cost-honest vectorized/event-driven backtest, walk-forward / purged CV, corrected PSR/DSR |
 | **M2** | `POST /regime/fit`, `GET /regime/snapshots` | Chronological HMM regime detection & posteriors |
-| **M3** | `POST /rag/search` | Hybrid BM25 + `pgvector` HNSW + RRF + cross-encoder rerank, PIT `as_of` filtered |
+| **M3** | `POST /rag/search` | Hybrid BM25 + `pgvector` HNSW (`768-d`) + RRF + cross-encoder rerank via `gpu-worker` internal RPC (`bm25_fallback` returned explicitly when offline), PIT `as_of` filtered |
 | **M3** | `GET /rag/documents`, `GET /rag/documents/{id}/chunks`, `GET /rag/evals` | Inspect EDGAR corpus, `chunk_id` provenance, and committed Recall@k / MRR benchmarks |
-| **M3** | `POST /altdata/ingest` | Queue SEC EDGAR / news ingestion for `gpu-worker` |
+| **M3** | `POST /altdata/ingest` | Enqueue SEC EDGAR / news job into Postgres `gpu_jobs` (`SKIP LOCKED`) for `gpu-worker` |
+| **M3** *(internal only)* | `POST /internal/embed`, `POST /internal/rerank`, `GET /healthz` *(on `gpu-worker`, never exposed by Caddy)* | Query-time `BAAI/bge-base-en-v1.5` (`768-d`) embedding & `BAAI/bge-reranker-base` reranking (`ASTRAEUS_GPU_WORKER_URL`) |
 | **M4** | `POST /agents/runs` | Launch persisted **LangGraph** research run (`PostgresSaver`, step/cost caps) |
 | **M4** | `GET /agents/runs`, `GET /agents/runs/{run_id}` | List / inspect persisted run, checkpoint state, tool calls, citations (`INV-8`) |
 | **M4** | `GET /agents/runs/{run_id}/events` | SSE stream of real graph node transitions & token/cost telemetry |

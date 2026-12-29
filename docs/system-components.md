@@ -20,7 +20,7 @@ Status tags are defined in [architecture-overview.md](architecture-overview.md).
 ### `apps/workers` & `gpu-worker` `[Current / needs split in M0, M3]`
 
 - **`apps/workers` (CPU):** Market data seeding, corporate-action adjustment, gap detection, scheduled backfills (fixing broken imports & omitting `praw`/Alpaca key confusion).
-- **`gpu-worker` `(Planned — M3)`:** Dedicated Compose profile (`gpu`) running Python `3.13` + CUDA PyTorch for **RTX 4050 (6 GB VRAM)** FP16 batch NLP: FinBERT sentiment, `BAAI/bge-base-en-v1.5` embeddings, `BAAI/bge-reranker-base` cross-encoder reranking.
+- **`gpu-worker` `(Planned — M3)`:** Dedicated Compose profile (`gpu`) running Python `3.13` + CUDA PyTorch for **RTX 4050 (6 GB VRAM)** FP16 batch NLP (`ProsusAI/finbert`, canonical `BAAI/bge-base-en-v1.5` `768-d` embeddings, `BAAI/bge-reranker-base` reranker). Claims async work from PostgreSQL `gpu_jobs` (`SELECT ... FOR UPDATE SKIP LOCKED`) and serves internal-only query-time RPC (`/internal/embed`, `/internal/rerank`, `/healthz`) to `apps/api` (never published by Caddy).
 
 ## Libraries — Pillar 1: Classical Quantitative Finance (Full Suite)
 

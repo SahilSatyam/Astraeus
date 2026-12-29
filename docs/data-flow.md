@@ -54,12 +54,17 @@ flowchart LR
     EMB -->|"HNSW + GIN FTS"| PG
 ```
 
-Query path (hybrid retrieval with PIT enforcement):
-1. Filter `document_chunk` where `knowledge_ts <= as_of` and ticker matches (`INV-2`).
-2. Run **BM25 / Postgres FTS** (`GIN`) + **dense cosine** (`pgvector` HNSW) with fixed `doc_id`→`chunk_id` join.
-3. Fuse top-K candidates via **Reciprocal Rank Fusion (RRF)**.
-4. Optionally rerank top-20 → top-5 with `BAAI/bge-reranker-base` (GPU worker / lazy cache, graceful degradation when GPU profile is offline).
-5. Return ranked chunks with exact `chunk_id`, filing accession number, `knowledge_ts`, and quote span.
+Query path (hybrid retrieval with PIT enforcement & explicit fallback):
+1. `apps/api` calls `gpu-worker` internal HTTP `POST /internal/embed` (`ASTRAEUS_GPU_WORKER_URL`) to compute the **768-d `BAAI/bge-base-en-v1.5`** query vector.
+2. Filter `document_chunk` where `knowledge_ts <= as_of` and ticker matches (`INV-2`).
+3. Run **BM25 / Postgres FTS** (`GIN`) + **dense cosine** (`pgvector` HNSW, `vector(768)`) with fixed `doc_id`→`chunk_id` join, fused via **Reciprocal Rank Fusion (RRF, `k=60`)**.
+4. Call `gpu-worker` `POST /internal/rerank` (top-20 → top-5 with `BAAI/bge-reranker-base`).
+5. **Graceful explicit degradation:** If `gpu-worker` is unreachable (CI, CPU-only host, or offline), return BM25/FTS-only results tagged `retrieval_mode: "bm25_fallback"` — never silently claim hybrid scores.
+6. Return ranked chunks with exact `chunk_id`, filing accession number, `knowledge_ts`, `retrieval_mode`, and quote span.
+
+Async indexing queue (`gpu_jobs`, zero Redis/Celery):
+1. `POST /altdata/ingest` inserts a `queued` row into PostgreSQL `gpu_jobs`.
+2. `gpu-worker` polls and claims rows atomically with `SELECT ... FOR UPDATE SKIP LOCKED`, updates `lease_expires_at` / heartbeats, executes FP16 batching on the RTX 4050, frees CUDA cache when idle, and records `completed` or `failed`/`dead`.
 
 ## Flow 4 — Bounded LangGraph Multi-Agent Research Run `(Planned — M4)`
 
