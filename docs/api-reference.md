@@ -1,228 +1,95 @@
 # API Reference
 
-## Overview
+Status tags are defined in [architecture-overview.md](architecture-overview.md). The **Live Endpoints** section was verified against `apps/api/astraeus_api/app.py` and `apps/api/astraeus_api/routes/` on `main`. The OpenAPI schema at `/docs` and `/openapi.json` is authoritative if it disagrees with this page.
 
-Astraeus exposes one HTTP service:
-- **API Service** (port 8000) — Quantitative analysis & research platform API (OpenAPI docs at `/docs` and `/redoc`)
+## Conventions
 
-## Authentication
+### Pathing (`AD-4`)
 
-All endpoints (except public paths) require a Bearer JWT token:
-```
-Authorization: Bearer <jwt_token>
-```
+FastAPI mounts routers **unprefixed**: `/md`, `/features`, `/healthz`. In production, Caddy exposes the API at `/api/v1/*` and strips that prefix with `handle_path` before forwarding to `api:8000`. `/api/auth/*` goes to `web:3000` (NextAuth). The Caddy change is `(Planned — E05)`. The current `infra/docker/caddy/Caddyfile` does not strip the prefix and does not route `/api/auth/*` to the web app.
 
-Public paths (no auth): `/healthz`, `/readyz`, `/metrics`, `/version`, `/docs`, `/openapi.json`
+Browsers never call FastAPI directly. They call the Next.js BFF at `/api/proxy/*`, which forwards `/${path}` to FastAPI.
 
----
+### Authentication (`INV-3`)
 
-## Health & Operations
+- Header: `Authorization: Bearer <JWT>`, HS256, `iss=astraeus`, `aud=astraeus-api`.
+- The BFF proxy mints tokens valid for 300 seconds or less. Service tokens last 24 hours (`ASTRAEUS_AUTH_SERVICE_TOKEN_EXPIRE_SECONDS`).
+- Roles: `VIEWER`, `ANALYST`, `OPERATOR`, `SERVICE`. Mutations require `OPERATOR` or `SERVICE` unless a route says otherwise.
+- Outside `local`, startup fails if `ASTRAEUS_AUTH_ENABLED=false`.
+- Public paths (matched on a slash boundary): `/health`, `/healthz`, `/readyz`, `/version`, `/metrics`, `/health/live`, `/health/ready`, `/docs`, `/openapi.json`.
 
-### GET /healthz — Liveness Probe
+### `READ_ONLY_DEMO` (`INV-7`)
 
-**Response 200:**
-```json
-{
-  "status": "ok",
-  "service": "api",
-  "version": "0.1.0"
-}
-```
+With `ASTRAEUS_READ_ONLY_DEMO=true`, `POST`, `PUT`, `PATCH`, and `DELETE` to any non-health path return `403` with `code: astraeus.api.read_only_demo`. Anonymous `GET` and `HEAD` resolve as `Role.VIEWER`.
 
-### GET /readyz — Readiness Probe
+### Errors
 
-Checks database connectivity.
+All errors use RFC 7807 `application/problem+json` (`ProblemDetails`): `type`, `title`, `status`, `detail`, `code`, `instance`, `trace_id`.
 
-**Response 200:**
-```json
-{
-  "status": "ok",
-  "service": "api",
-  "checks": [
-    {"name": "postgres", "healthy": true, "detail": null}
-  ]
-}
-```
+### Rate limiting
 
-**Response 503:**
-```json
-{
-  "detail": "Dependency unavailable.",
-  "code": "astraeus.api.dependency_unavailable",
-  "checks": [{"name": "postgres", "healthy": false, "detail": "ConnectionRefusedError"}]
-}
-```
+`RateLimitMiddleware` keys on the client IP after `ProxyHeadersMiddleware` resolves it. Limits are configured through `ASTRAEUS_RATE_LIMIT_*` variables. `429` is returned when exceeded.
 
-### GET /version — Service Metadata
+## Live Endpoints `[Current / Live]`
 
-**Response 200:**
-```json
-{
-  "service": "api",
-  "version": "0.1.0",
-  "git_sha": "abc1234"
-}
-```
+### Health and operations
 
-### GET /metrics — Prometheus Metrics
+| Method | Path | Auth | Notes |
+|--------|------|------|-------|
+| `GET` | `/healthz` | public | Liveness |
+| `GET` | `/readyz` | public | Readiness; checks database connectivity; `503` when unhealthy |
+| `GET` | `/version` | public | Service version metadata |
+| `GET` | `/metrics` | public | Prometheus scrape endpoint (not in OpenAPI schema) |
 
-Returns Prometheus text format metrics. Not included in OpenAPI schema.
+### Market data (`/md`)
 
----
+| Method | Path | Auth | Purpose |
+|--------|------|------|---------|
+| `POST` | `/md/backfill` | `OPERATOR` or `SERVICE` | Trigger a backfill run |
+| `GET` | `/md/runs` | authenticated | List recent runs |
+| `GET` | `/md/runs/{run_id}` | authenticated | Run status |
+| `GET` | `/md/lineage` | authenticated | Query data lineage |
+| `GET` | `/md/gaps` | authenticated | List detected data gaps |
+| `GET` | `/md/bars` | authenticated | Query stored bars |
+| `GET` | `/md/dlq` | authenticated | List dead-letter entries |
+| `POST` | `/md/replay` | `OPERATOR` or `SERVICE` | Replay data from the outbox |
 
-## Agent Runtime
+### Features (`/features`, read-only)
 
-### POST /agents/runs — Start Workflow Run
+| Method | Path | Auth | Purpose |
+|--------|------|------|---------|
+| `GET` | `/features` | authenticated | List registered features |
+| `GET` | `/features/{name}` | authenticated | Feature details |
+| `GET` | `/features/{name}/runs` | authenticated | List materialization runs |
 
-**Auth:** Required (analyst+ role)
+The two former dynamic-SQL routes (feature registration and feature backfill) were deleted (`INV-4`). No `/features` route accepts DDL or DML.
 
-**Request:**
-```json
-{
-  "workflow": "trade_thesis",
-  "inputs": {"symbol": "AAPL", "timeframe": "1M"},
-  "options": {
-    "channel": "promoted",
-    "max_cost_usd": 0.50,
-    "timeout_s": 60
-  }
-}
-```
+## Planned v1 Endpoints `(Planned — E02, E03)`
 
-**Valid workflows:** `research_thesis` (or `trade_thesis`), `daily_brief`, `portfolio_commentary`, `risk_drilldown`
+Not mounted today. Shapes are indicative; the E03 architecture epic fixes them.
 
-**Response 202:**
-```json
-{
-  "run_id": "550e8400-e29b-41d4-a716-446655440000",
-  "status_url": "/agents/runs/550e8400-e29b-41d4-a716-446655440000"
-}
-```
+| Epic | Method and path | Purpose |
+|------|-----------------|---------|
+| E02 | `GET /md/universe` or equivalent | Point-in-time universe members for an `as_of` |
+| E03 | `POST /portfolio/holdings` | Import CSV or JSON holdings (`PortfolioHoldings`) |
+| E03 | `POST /portfolio/optimize` | Run `MVO`, `Black-Litterman`, `CVaR`, `HRP`, or `ERC` with the 8 constraint groups. Returns an `OptimizationRun` with the raw solver status. Solve budget: 3 s solver limit, 8 s outer timeout (`AD-7`). |
+| E03 | `POST /portfolio/stress` | Apply `gfc_2008`, `covid_2020`, `rate_shock`, `flash_crash` overlays |
+| E03 | `POST /portfolio/risk` | Historical, parametric, and Monte Carlo VaR/CVaR |
+| E03 | `POST /portfolio/attribution` | Brinson-Fachler and factor attribution |
+| E03 | `GET /portfolio/tearsheet/{run_id}` | Reproducible HTML or PDF export |
 
-**Error 400:** Invalid workflow key
+On `infeasible`, `unbounded`, or `solver_error`, the response carries the raw status and no weights (`INV-5`).
 
-### GET /agents/runs/{run_id} — Get Run Status
+## Pruned / Non-Goals
 
-**Auth:** Required
+These routers are still mounted by `create_app` on `main` and are **scheduled for deletion in E01 Story 3**. Do not integrate with them.
 
-**Response 200:**
-```json
-{
-  "run_id": "550e8400-...",
-  "status": "completed",
-  "workflow_key": "trade_thesis",
-  "output": {"thesis": "...", "confidence": 0.85},
-  "cost_usd": 0.12,
-  "duration_ms": 3400,
-  "hitl_required": false,
-  "error": ""
-}
-```
+| Prefix | Origin | Status |
+|--------|--------|--------|
+| `/agents` | Multi-agent runs | `[Pruned / Removed]` (pending deletion) |
+| `/altdata` | Alternative-data ingestion | `[Pruned / Removed]` (pending deletion) |
+| `/rag` | Retrieval | `[Pruned / Removed]` (pending deletion) |
+| `/reco` | Recommender | `[Pruned / Removed]` (pending deletion) |
+| human-in-the-loop approval routes | Approval queue | `[Pruned / Removed]` (pending deletion) |
 
-**Status values:** `running`, `completed`, `hitl_pending`, `rejected`, `failed`
-
-### GET /agents/runs/{run_id}/trace — Get Run Trace
-
-**Auth:** Required
-
-**Response 200:**
-```json
-{
-  "run_id": "550e8400-...",
-  "workflow_key": "trade_thesis",
-  "steps": [
-    {"step_id": "...", "agent_name": "research_agent", "status": "completed", "duration_ms": 1200},
-    {"step_id": "...", "agent_name": "synthesis_agent", "status": "completed", "duration_ms": 2200}
-  ],
-  "total_cost_usd": 0.12,
-  "total_duration_ms": 3400
-}
-```
-
----
-
-## Market Data
-
-### Endpoints (via `marketdata_router`)
-
-- `GET /marketdata/bars` — Query historical bars
-- `GET /marketdata/instruments` — List instruments
-- `GET /marketdata/gaps` — List detected data gaps
-- `WS /ws/bars` — WebSocket streaming for live bars
-
----
-
-## Features
-
-### Endpoints (via `features_router`)
-
-- `GET /features/registry` — List registered features
-- `GET /features/{name}/values` — Query feature values (PIT-safe)
-
----
-
-## Alternative Data
-
-### Endpoints (via `altdata_router`)
-
-- `GET /altdata/documents` — List ingested documents
-- `GET /altdata/sentiment` — Query sentiment scores
-- `GET /altdata/entities` — Query entity mentions
-
----
-
-## RAG (Retrieval-Augmented Generation)
-
-### Endpoints (via `rag_router`)
-
-- `POST /rag/search` — Hybrid search (BM25 + vector)
-- `GET /rag/chunks/{doc_id}` — Get document chunks
-
----
-
-## Recommender
-
-### Endpoints (via `recommender_router`)
-
-- `GET /reco/latest` — Latest recommendations
-- `POST /reco/replay` — Replay recommendation pipeline
-
----
-
-## HITL (Human-in-the-Loop)
-
-### Endpoints (via `hitl_router`)
-
-- `GET /hitl/pending` — List pending approval items
-- `POST /hitl/{id}/approve` — Approve an item
-- `POST /hitl/{id}/reject` — Reject an item
-
----
-
-## Error Format
-
-All errors follow RFC 7807 Problem Details:
-
-```json
-{
-  "detail": "Human-readable error message",
-  "code": "astraeus.api.error_code",
-  "status": 400,
-  "extra": {}
-}
-```
-
-## Rate Limiting Headers
-
-All mutating responses include:
-```
-X-RateLimit-Limit: 300
-X-RateLimit-Remaining: 299
-```
-
-When rate limited (429):
-```
-Retry-After: 60
-X-RateLimit-Limit: 300
-X-RateLimit-Remaining: 0
-```
+No order submission, broker, or trading routes exist or will be added (`INV-1`).

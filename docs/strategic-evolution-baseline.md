@@ -1,5 +1,7 @@
 # Astraeus — Strategic Evolution & Technical Baseline
 
+> **Historical document.** This is the 2026-12-05 pre-discovery audit baseline. Its findings describe `main` as of that date, and several have since been fixed (E01 Stories 1 and 2 are merged). Its target architecture is superseded by [ADR-0002](adr/0002-cvxpy-constraint-stress-studio-pivot.md) and `_bmad-output/initiative-astraeus-v1/arch-spine-astraeus-v1/arch-spine-astraeus-v1.md`. Do not treat it as current state.
+
 > **Date:** 2026-12-05  
 > **Owner:** SahilSatyam (`company/founder.md`)  
 > **Status:** Finalized Strategic Baseline (Pre-Discovery for Product/UX Wedge)  

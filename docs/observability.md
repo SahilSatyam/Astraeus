@@ -1,256 +1,44 @@
 # Observability
 
-## Overview
+Status tags are defined in [architecture-overview.md](architecture-overview.md). Observability exists to measure the v1 objectives: startup seed time (`OKR-1`), `cvxpy` solve latency and solver outcomes (`OKR-2`, `INV-5`), and auth outcomes (`OKR-3`, `INV-3`, `INV-7`).
 
-Astraeus implements the three pillars of observability:
-1. **Structured Logging** — structlog with JSON output, context binding
-2. **Distributed Tracing** — OpenTelemetry → Jaeger
-3. **Metrics** — Prometheus + Grafana dashboards
+## Components
 
-## Architecture
+| Pillar | Implementation | Status |
+|--------|----------------|--------|
+| Logs | `structlog`, JSON by default (`ASTRAEUS_OBS_LOG_FORMAT=json`, `console` for local reading). Level from `ASTRAEUS_OBS_LOG_LEVEL`. | `[Current / Live]` |
+| Request context | `RequestContextMiddleware` binds `request_id` (from `x-request-id` or a new UUID) and `trace_id` and `span_id` to every log line, and echoes `x-request-id` on the response. | `[Current / Live]` |
+| Traces | OpenTelemetry SDK with OTLP export to `ASTRAEUS_OBS_OTLP_ENDPOINT` (default `http://localhost:4317`), sampling from `ASTRAEUS_OBS_SAMPLE_RATE`. FastAPI, SQLAlchemy, asyncpg, and httpx are instrumented. `healthz`, `readyz`, and `metrics` are excluded. | `[Current / Live]` |
+| Metrics endpoint | `GET /metrics` from `prometheus-fastapi-instrumentator`, with request count and latency by handler. Health and metrics paths are excluded. | `[Current / Live]` |
+| Market-data metrics | `libs/marketdata/astraeus_marketdata/metrics.py` defines ingest rows, runs, duration, open gaps, DLQ depth, hash collisions, and adjustment lag. | `[Current / Live]` as library code; confirm they are registered in the served registry before charting |
+| Dashboards | Grafana provisioning has `api-red.json` and `market-data.json`. Prometheus scrapes `api:8000` and `workers:8001`. | `[Current / Live]` in the dev compose stack. Optional add-ons. |
 
-```mermaid
-flowchart TD
-    subgraph "Application Services"
-        API[API Service]
-        Workers[Workers]
-    end
+The collector, Prometheus, Grafana, and Jaeger containers are optional. The API runs without them; OTLP export simply has no receiver.
 
-    subgraph "Logging"
-        SL[structlog]
-        JSON[JSON Renderer]
-        STDOUT[stdout/stderr]
-    end
+## v1 Service-Level Indicators
 
-    subgraph "Tracing"
-        OTEL[OpenTelemetry SDK]
-        BSP[BatchSpanProcessor]
-        OTLP[OTLP/gRPC Exporter]
-        Jaeger[Jaeger All-in-One]
-    end
+| SLI | Source | Objective | Status |
+|-----|--------|-----------|--------|
+| Cold start to seeded Data Health view | Seed job duration and log timestamps | 5 minutes or less (`OKR-1`) | `(Planned — E02)`; measured by a timed smoke script |
+| `/portfolio/*` solve latency | Latency histogram per route, labelled by optimizer | 5 seconds or less Good, 15 seconds or less Passable (`OKR-2`) | `(Planned — E03)` |
+| Solver outcome | Counter labelled `optimal`, `infeasible`, `unbounded`, `solver_error` | Every non-optimal outcome is visible, never hidden (`INV-5`) | `(Planned — E03)` |
+| Solve timeouts | Counter for the 8 s outer timeout | Alert on a sustained rate | `(Planned — E03)` |
+| Auth outcomes | Counters for `401`, `403`, `429`, `5xx` by route | Zero unauthenticated `200` on non-health routes (`OKR-3`, `INV-3`) | Partly available from the instrumentator's status-code labels; dedicated counters `(Planned — E01 Story 3)` |
+| Demo-mode blocks | Count of `403` with `code=astraeus.api.read_only_demo` | Mutations blocked (`INV-7`) | Derivable from logs and status codes today |
+| Data freshness | Open gaps, DLQ depth, adjustment lag | Zero open gaps for the seeded basket | `[Current / Live]` library metrics |
 
-    subgraph "Metrics"
-        PROM_CLIENT[prometheus-client]
-        INSTRUMENTATOR[FastAPI Instrumentator]
-        METRICS_EP[/metrics endpoint]
-        Prometheus[Prometheus]
-        Grafana[Grafana]
-    end
+## Logging Conventions
 
-    API --> SL --> JSON --> STDOUT
-    API --> OTEL --> BSP --> OTLP --> Jaeger
-    API --> INSTRUMENTATOR --> METRICS_EP
-    Prometheus -->|scrape /metrics| METRICS_EP
-    Grafana --> Prometheus
-```
+- One JSON object per line with `timestamp`, `level`, `event`, `request_id`, `trace_id`.
+- Never log secrets, tokens, or uploaded holdings contents. Log counts and tickers only when needed.
+- Error responses carry `trace_id` in `application/problem+json`, so a user report maps to a trace.
 
-## Structured Logging
+## Tracing a Slow Solve `(Planned — E03)`
 
-### Configuration
+1. Find the `trace_id` in the response body or the `x-request-id` header.
+2. Search the log for that `trace_id`.
+3. Open the trace in Jaeger (dev) or your OTLP backend. Look for the `to_thread` solve span versus the database read span.
 
-Logging is configured via `astraeus_observability.configure_logging()`:
+## Pruned / Non-Goals
 
-```python
-configure_logging(settings.observability, service="api")
-```
-
-### Processor Chain (order matters)
-
-1. `merge_contextvars` — Merge request-scoped context (request_id, trace_id)
-2. `add_log_level` — Promote level to a key
-3. `TimeStamper(fmt='iso', utc=True)` — ISO-8601 UTC timestamp
-4. `add_logger_name` — Dotted module path
-5. `_service_binder` — Attach service name
-6. `Redactor` — Scrub sensitive keys (passwords, tokens, secrets)
-7. `format_exc_info` — Structured exception rendering
-8. `UnicodeDecoder` — Handle encoding
-9. **Renderer** — JSON (prod/CI) or ConsoleRenderer (local dev)
-
-### Log Format
-
-**Production (JSON):**
-```json
-{
-  "event": "request_started",
-  "method": "GET",
-  "path": "/healthz",
-  "timestamp": "2026-05-31T10:00:00Z",
-  "level": "info",
-  "service": "api",
-  "request_id": "abc123",
-  "trace_id": "0af7651916cd43dd8448eb211c80319c"
-}
-```
-
-**Local Development (console):**
-```
-2026-05-31 10:00:00 [info] request_started  method=GET path=/healthz service=api
-```
-
-### Request Context Binding
-
-The `RequestContextMiddleware` binds per-request context:
-- `request_id` — From `X-Request-Id` header or generated UUID
-- `trace_id` — From active OpenTelemetry span
-- `span_id` — From active OpenTelemetry span
-
-### Sensitive Data Redaction
-
-The `Redactor` processor automatically scrubs values for keys matching:
-- `password`, `secret`, `token`, `api_key`, `authorization`
-
-### Configuration (Environment Variables)
-
-| Variable | Values | Default |
-|----------|--------|---------|
-| `ASTRAEUS_OBS_LOG_LEVEL` | DEBUG, INFO, WARNING, ERROR | INFO |
-| `ASTRAEUS_OBS_LOG_FORMAT` | json, console | json |
-
----
-
-## Distributed Tracing
-
-### Configuration
-
-```python
-configure_tracing(
-    settings.observability,
-    service_name="api",
-    service_version="0.1.0",
-    environment="local",
-)
-```
-
-### Implementation
-
-- **SDK:** OpenTelemetry Python SDK
-- **Exporter:** OTLP/gRPC to Jaeger
-- **Sampling:** `ParentBased(TraceIdRatioBased(sample_rate))`
-- **Processor:** `BatchSpanProcessor` (async, batched export)
-
-### Resource Attributes
-
-| Attribute | Value |
-|-----------|-------|
-| `service.name` | api / workers |
-| `service.version` | 0.1.0 |
-| `deployment.environment` | local / ci / staging / prod |
-
-### Auto-Instrumentation
-
-- `FastAPIInstrumentor` — Creates spans for every HTTP request
-- Excluded URLs: `/healthz`, `/readyz`, `/metrics`
-
-### Trace Propagation
-
-Traces propagate via W3C TraceContext headers. The `RequestContextMiddleware` extracts trace_id and span_id from the active span and binds them to structlog context, ensuring logs and traces are correlated.
-
-### Configuration (Environment Variables)
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `ASTRAEUS_OBS_OTLP_ENDPOINT` | `http://localhost:4317` | Jaeger OTLP endpoint |
-| `ASTRAEUS_OBS_OTLP_INSECURE` | `true` | Use insecure gRPC |
-| `ASTRAEUS_OBS_SAMPLE_RATE` | `1.0` | Trace sampling rate (0.0–1.0) |
-
----
-
-## Metrics
-
-### Implementation
-
-- **Library:** `prometheus-client`
-- **Auto-instrumentation:** `prometheus-fastapi-instrumentator`
-- **Endpoint:** `GET /metrics` (excluded from traces and OpenAPI schema)
-
-### Standard Metrics
-
-| Metric | Type | Labels | Description |
-|--------|------|--------|-------------|
-| `astraeus_http_requests_total` | Counter | service, method, route, status | Total HTTP requests |
-| `astraeus_http_request_duration_seconds` | Histogram | service, method, route | Request latency |
-| `http_requests_total` | Counter | method, handler, status | Auto-instrumented requests |
-| `http_request_duration_seconds` | Histogram | method, handler | Auto-instrumented latency |
-
-### Histogram Buckets
-
-```
-0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0 seconds
-```
-
-### Prometheus Configuration
-
-```yaml
-global:
-  scrape_interval: 15s
-  evaluation_interval: 15s
-  external_labels:
-    cluster: astraeus-local
-    env: local
-
-scrape_configs:
-  - job_name: api
-    metrics_path: /metrics
-    static_configs:
-      - targets: ["api:8000"]
-  - job_name: workers
-    metrics_path: /metrics
-    static_configs:
-      - targets: ["workers:8001"]
-```
-
----
-
-## Grafana Dashboards
-
-Pre-configured dashboards are provisioned via `infra/docker/grafana/provisioning/`:
-
-- **API Overview** — Request rate, latency percentiles, error rate
-- **Database Performance** — Connection pool, query duration
-- **System Resources** — CPU, memory, disk I/O
-
-**Access:** http://localhost:3000 (login: `admin` / `astraeus`)
-
----
-
-## Alerting Strategy
-
-| Alert | Condition | Severity |
-|-------|-----------|----------|
-| High Error Rate | 5xx rate > 5% for 5 min | Critical |
-| High Latency | p95 > 2s for 5 min | Warning |
-| DB Connection Pool Exhausted | Available connections = 0 | Critical |
-| Disk Space Low | < 10% free | Warning |
-| Service Down | Health check fails 3x | Critical |
-
----
-
-## Observability Flow Diagram
-
-```mermaid
-sequenceDiagram
-    participant Client
-    participant API
-    participant structlog
-    participant OTel SDK
-    participant Prometheus
-    participant Jaeger
-    participant Grafana
-
-    Client->>API: HTTP Request
-    API->>API: Generate request_id
-    API->>OTel SDK: Start span (trace_id)
-    API->>structlog: Bind {request_id, trace_id}
-    API->>structlog: Log "request_started"
-    structlog->>structlog: Redact sensitive fields
-    structlog-->>stdout: JSON log line
-
-    API->>API: Process request
-    API->>OTel SDK: End span
-    OTel SDK->>Jaeger: Export span (OTLP/gRPC batch)
-
-    Prometheus->>API: Scrape /metrics (every 15s)
-    API-->>Prometheus: Counter + Histogram data
-    Grafana->>Prometheus: PromQL query
-    Prometheus-->>Grafana: Time-series data
-```
+LLM token and cost tracking, agent-run traces, and stream-lag metrics are `[Pruned / Removed]`. The metric that counts streamed bars in `libs/marketdata` and the workers' scrape target on port 8001 belong to deferred streaming (`OQ-2`) and a worker model that v1 replaces with a one-shot seed job.

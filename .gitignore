@@ -88,3 +88,6 @@ out/
 *.tfstate
 *.tfstate.*
 .terraform/
+
+# Understand Anything
+.ua/

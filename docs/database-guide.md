@@ -1,227 +1,78 @@
 # Database Guide
 
-## Architecture
+Status tags are defined in [architecture-overview.md](architecture-overview.md).
 
-Astraeus uses PostgreSQL 16 with two extensions:
-- **TimescaleDB 2.15** — Time-series hypertables with automatic partitioning and compression
-- **pgvector** — Vector similarity search for RAG embeddings
+## Engine
 
-### Databases
+| Item | Value |
+|------|-------|
+| Server | PostgreSQL 16 with TimescaleDB 2.15, image `timescale/timescaledb:2.15.0-pg16` |
+| Extensions enabled at first boot | `timescaledb`, `pg_stat_statements` (`infra/docker/postgres/timescale.sh`) |
+| Runtime driver | SQLAlchemy 2.0 async with `asyncpg` |
+| Migrations | Alembic, async, in `libs/db/astraeus_db/migrations/versions/` |
+| Pool defaults | `ASTRAEUS_DB_POOL_SIZE=10`, `ASTRAEUS_DB_POOL_MAX_OVERFLOW=20`, `ASTRAEUS_DB_POOL_TIMEOUT_SECONDS=30` |
+| Connection env vars | `ASTRAEUS_DB_HOST`, `ASTRAEUS_DB_PORT`, `ASTRAEUS_DB_USER`, `ASTRAEUS_DB_PASSWORD`, `ASTRAEUS_DB_NAME` |
 
-| Database | Purpose |
-|----------|---------|
-| `astraeus` | OLTP — services, control plane, all application tables |
-| `astraeus_research` | Research — TimescaleDB hypertables for analysis (created by init.sql) |
+`infra/docker/postgres/init.sql` also creates a second database, `astraeus_research`. No v1 code uses it. All application tables live in `astraeus`.
 
-### Connection Configuration
+Outside `local`, startup refuses the default database password.
 
-```
-postgresql+asyncpg://astraeus:***@localhost:5432/astraeus  (async, runtime)
-postgresql+psycopg://astraeus:***@localhost:5432/astraeus  (sync, Alembic)
-```
+## Running Migrations
 
-Pool settings: size=10, max_overflow=20, timeout=30s
-
----
-
-## Schema Overview
-
-```mermaid
-erDiagram
-    system_health {
-        int id PK
-        varchar component UK
-        timestamptz checked_at
-    }
-
-    instruments {
-        varchar symbol PK
-        varchar asset_class
-        varchar primary_exchange
-        date listed_at
-        date delisted_at
-        varchar sector
-        varchar industry
-        boolean is_active
-    }
-
-    market_bars_raw {
-        varchar symbol PK
-        timestamptz ts PK
-        varchar resolution PK
-        varchar source PK
-        numeric open
-        numeric high
-        numeric low
-        numeric close
-        bigint volume
-        numeric vwap
-        int trades
-        smallint schema_version
-        uuid ingest_run_id
-        bytea payload_hash
-    }
-
-    market_bars_adjusted {
-        varchar symbol PK
-        timestamptz ts PK
-        varchar resolution PK
-        varchar source PK
-        numeric open
-        numeric high
-        numeric low
-        numeric close
-        timestamptz adjusted_at
-        bytea adjustment_hash
-    }
-
-    corporate_actions {
-        uuid id PK
-        varchar symbol
-        varchar action_type
-        date ex_date
-        numeric ratio
-        numeric cash_amount
-        varchar source
-        jsonb raw_payload
-    }
-```
-
-## Tables by Phase
-
-### Phase 0 — Foundation
-| Table | Purpose |
-|-------|---------|
-| `system_health` | Readiness probe marker |
-
-### Phase 1 — Market Data
-| Table | Type | Purpose |
-|-------|------|---------|
-| `instruments` | Regular | Canonical symbol registry |
-| `market_bars_raw` | Hypertable (7-day chunks) | Raw OHLCV bars |
-| `market_bars_adjusted` | Hypertable (7-day chunks) | Split/dividend-adjusted bars |
-| `corporate_actions` | Regular | Splits, dividends, mergers |
-| `data_lineage` | Regular | Provenance tracking |
-| `outbox` | Regular | Transactional outbox |
-| `data_gaps` | Regular | Detected missing data |
-
-### Phase 2 — Feature Store
-| Table | Purpose |
-|-------|---------|
-| `feature_registry` | Feature catalog with metadata |
-| `feature_materialization_runs` | Backfill/materialization tracking |
-| `universe` | Bitemporal membership (PIT-safe) |
-| `security_master` | Canonical symbol with identifiers |
-| `security_alias` | External identifier resolution |
-
-### Phase 4 — Portfolio & Risk
-| Table | Purpose |
-|-------|---------|
-| `target_portfolios` | Versioned target allocations |
-| `portfolio_weights` | Per-asset weights |
-| `risk_reports` | VaR, CVaR, stress scenarios |
-| `risk_rejections` | Structured rejection logging |
-| `attribution_runs` | PnL decomposition |
-| `factor_returns` | Ken French factor data (hypertable) |
-| `task_runs` | Pipeline idempotency tracking |
-
-### Phase 5 — Alt-Data & NLP
-| Table | Purpose |
-|-------|---------|
-| `raw_document` | Document metadata (body in MinIO) |
-| `document_chunk` | Text chunks with vector embeddings |
-| `entity_mention` | NER-detected entities |
-| `sentiment_score` | Per-doc per-ticker sentiment |
-| `topic_model_run` | BERTopic refit metadata |
-| `topic_assignment` | Topic assignments per chunk |
-
-### Phase 6 — Agent Runtime
-| Table | Purpose |
-|-------|---------|
-| `agent_run` | Workflow run metadata |
-| `agent_step` | Per-agent step within a run |
-| `llm_call_ledger` | LLM API call tracking (cost, tokens) |
-| `tool_call_ledger` | Tool invocation tracking |
-| `prompt_registry` | Versioned prompts with lifecycle |
-| `hitl_queue` | Human-in-the-loop items |
-
----
-
-## Key Indexes
-
-| Table | Index | Type | Purpose |
-|-------|-------|------|---------|
-| `market_bars_raw` | `(symbol, ts)` | B-tree | Symbol lookup |
-| `market_bars_raw` | `(ingest_run_id)` | B-tree | Run correlation |
-| `document_chunk` | `embedding` | HNSW (cosine) | Vector similarity |
-| `document_chunk` | `to_tsvector(text)` | GIN | Full-text search |
-| `risk_rejections` | `failed_checks` | GIN | JSONB query |
-| `outbox` | `published_at WHERE NULL` | Partial B-tree | Unpublished events |
-| `hitl_queue` | `(priority, created_at)` | B-tree | Priority queue |
-
----
-
-## Compression Policies
-
-| Hypertable | Segment By | Compress After |
-|------------|-----------|:-------------:|
-| `market_bars_raw` | `symbol, source` | 30 days |
-| `market_bars_adjusted` | `symbol, source` | 30 days |
-
----
-
-## Stored Functions
-
-| Function | Purpose |
-|----------|---------|
-| `pit_latest(table, symbol, as_of)` | Point-in-time feature retrieval |
-
----
-
-## Database Roles
-
-| Role | Permissions | Purpose |
-|------|-------------|---------|
-| `astraeus` (owner) | ALL | Application user |
-| `researcher_ro` | SELECT only | JupyterLab read-only access |
-
----
-
-## Migration Management
+Run Alembic from `libs/db/`, never from the repository root:
 
 ```bash
-# Apply all pending migrations
-make migrate
-
-# Roll back one migration
-make downgrade
-
-# Create a new migration
-make revision MSG="add new_table"
+cd libs/db
+uv run alembic upgrade head
+uv run alembic downgrade -1
 ```
 
-Migrations run automatically on API container startup:
-```
-cd /app/libs/db && alembic upgrade head && cd /app && uvicorn ...
-```
+Shortcuts: `make migrate`, `make downgrade`, `make revision MSG="add foo"`.
 
----
+The dev override compose file runs `alembic upgrade head` before starting `uvicorn`. Running it automatically in the production stack is `(Planned — E05)`; `compose.prod.yml` does not do it today.
 
-## Query Patterns
+## Time and Bitemporal Rules (`INV-2`)
 
-### Point-in-Time Feature Retrieval
-```sql
-SELECT * FROM pit_latest('feature_sma_20'::regclass, 'AAPL', '2026-05-31'::timestamptz);
-```
+- All market and feature timestamps are stored as UTC `TIMESTAMPTZ`.
+- Each fact carries `event_ts` and `knowledge_ts`. A query with an `as_of` must exclude rows where `knowledge_ts > as_of`.
+- Corrections are inserted as new rows with a later `knowledge_ts`.
+- Index time-series tables on `(symbol, ts)` and any `knowledge_ts` column used by point-in-time filters.
 
-### Latest Bars for Symbol
-```sql
-SELECT * FROM market_bars_raw
-WHERE symbol = 'SPY' AND resolution = '1d'
-ORDER BY ts DESC LIMIT 30;
-```
+## Schema `[Current / Live]` (from migrations)
 
-### Unpublished Outbox Events
-```sql
-SELECT * FROM outbox WHERE published_at IS NULL ORDER BY id LIMIT 100;
-```
+| Table | Migration | Purpose |
+|-------|-----------|---------|
+| `instruments` | `202605271200_phase1_market_data` | Instrument metadata |
+| `market_bars_raw` | same | Raw bars. Hypertable on `ts`. |
+| `market_bars_adjusted` | same | Adjusted bars. Hypertable on `ts`. |
+| `corporate_actions` | same | Splits and dividends |
+| `data_lineage` | same | Source, payload SHA-256, run metadata |
+| `data_gaps` | same | Detected missing sessions |
+| `outbox` | same | Event outbox (to be removed or archived; see Pruned section) |
+| `ingestion_runs` | `202605291200_ingestion_runs` | Backfill run tracking |
+| continuous aggregates | `202605281200_continuous_aggregates` | Rollups over bars |
+| `feature_registry`, `feature_materialization_runs` | `202605291300_phase2_feature_store` | Feature store metadata |
+| `universe`, `security_master`, `security_alias` | same | Bitemporal universe and security master |
+| `signal_panel` | `202605291400_phase3_strategy` | Signal storage. Hypertable on `ts`. Related to `[Deferred]` strategy code. |
+| `target_portfolios`, `portfolio_weights`, `risk_reports`, `risk_rejections`, `attribution_runs`, `task_runs` | `202605291500_phase4_portfolio_risk` | Daily pipeline tables. E03 decides reuse or replacement. |
+| `factor_returns` | same | Factor return series. Hypertable on `factor_date`. |
+
+For columns and constraints, read the migration files. They are the source of truth.
+
+## Planned Tables `(Planned — E03)`
+
+`PortfolioHoldings` (with positions), `OptimizationRun` (objective, constraint set, raw solver status, weights only when `optimal`), and `RiskTearsheet`. Table design is deferred to the E03 architecture epic, along with the `instruments` versus `security_master` deduplication in E02.
+
+## Backups
+
+`scripts/backup-db.sh` runs `pg_dump -Fc` inside the `astraeus-postgres-1` container and uploads the dump with `rclone`. Custom-format dumps restore with `pg_restore`, not `psql`. Dumps are not encrypted today; encryption and a verified restore drill are `(Planned — E05)`. See [runbooks.md](runbooks.md).
+
+## Pruned / Non-Goals
+
+| Item | Status | Detail |
+|------|--------|--------|
+| Vector search extension and embedding tables | `[Pruned / Removed]` | Migration `202605291600_phase5_altdata_nlp` still runs `CREATE EXTENSION IF NOT EXISTS vector`. The `timescale/timescaledb:2.15.0-pg16` image does not ship it, so that migration needs a cleanup before a clean `alembic upgrade head` is reliable on the v1 image. Fix in E01 Story 3. |
+| Document, chunk, entity-mention, and topic tables | `[Pruned / Removed]` | Same migration |
+| Agent-runtime tables | `[Pruned / Removed]` | `202605311200_phase6_agent_runtime` |
+| Recommender tables | `[Pruned / Removed]` | `202605311300_phase7_recommender` |
+| Outbox table and relay | `[Pruned / Removed]` | Streaming is `[Deferred]` (`OQ-2`) |

@@ -1,162 +1,70 @@
 # Domain Model
 
-## Core Business Entities
+Status tags are defined in [architecture-overview.md](architecture-overview.md).
 
-Astraeus models the quantitative research and portfolio analysis domain with the following bounded contexts:
+## Shared Nouns
 
-1. **Market Data** — Instruments, price bars, corporate actions
-2. **Feature Store** — Computed features with point-in-time semantics
-3. **Portfolio** — Target portfolios, weights, risk reports, factor attribution
-4. **Intelligence** — Documents, embeddings, agent runs, analytical recommendations
+| Noun | Definition | States | Owner | Status |
+|------|------------|--------|-------|--------|
+| `Security` | Tradable identifier with bitemporal revisions | `active`, `delisted`, `merged` | `astraeus_universe` (tables `security_master`, `security_alias`, `universe`) | `[Current / Live]` schema; PIT query fixes `(Planned — E02)` |
+| `AdjustedBar` | Daily OHLCV corrected for splits and dividends | `raw`, `adjusted`, `quarantined` | `astraeus_marketdata` (tables `market_bars_raw`, `market_bars_adjusted`, `corporate_actions`) | `[Current / Live]` schema; proportional adjustment `(Planned — E02)` |
+| `PortfolioHoldings` | Imported or saved weights or quantities | `draft`, `validated`, `archived` | `astraeus_portfolio` | `(Planned — E03)`; no table or route yet |
+| `OptimizationRun` | One parameterized `cvxpy` solve with objective, constraints, and raw solver status | `pending`, `optimal`, `infeasible`, `solver_error` | `astraeus_portfolio` | `(Planned — E03)` |
+| `RiskTearsheet` | Exportable VaR/CVaR, stress, attribution, and constraint-diagnostic artifact | `generated`, `exported` | `astraeus_portfolio` | `(Planned — E03)`; report builders exist in `reporting/` |
+| `BacktestRun` | Point-in-time strategy simulation with a NAV cost ledger | `queued`, `running`, `completed`, `failed` | `astraeus_strategy` | `[Deferred Post-v1]` (E04) |
 
-## Domain Identifiers (Value Objects)
+Existing portfolio-era tables from migration `202605291500_phase4_portfolio_risk` (`target_portfolios`, `portfolio_weights`, `risk_reports`, `risk_rejections`, `attribution_runs`, `task_runs`) were designed for a daily pipeline. E03 decides whether to reuse or replace them (deferred decision in the architecture spine).
 
-```python
-# From astraeus-domain
-Symbol = NewType("Symbol", str)  # e.g., "AAPL", "SPY"
-StrategyId = NewType("StrategyId", str)  # Strategy identifier
-RunId = NewType("RunId", UUID)  # AI workflow run
-```
-
-## Entity Relationship Diagram
+## Entity Relationships
 
 ```mermaid
 erDiagram
-    INSTRUMENT ||--o{ MARKET_BAR_RAW : has
-    INSTRUMENT ||--o{ MARKET_BAR_ADJUSTED : has
-    INSTRUMENT ||--o{ CORPORATE_ACTION : has
-    INSTRUMENT ||--o{ DATA_GAP : has
-
-    UNIVERSE ||--o{ INSTRUMENT : contains
-    SECURITY_MASTER ||--o{ SECURITY_ALIAS : has
-
-    TARGET_PORTFOLIO ||--o{ PORTFOLIO_WEIGHT : contains
-    TARGET_PORTFOLIO ||--o| RISK_REPORT : has
-    TARGET_PORTFOLIO ||--o| RISK_REJECTION : has
-    TARGET_PORTFOLIO ||--o{ ATTRIBUTION_RUN : has
-
-    RAW_DOCUMENT ||--o{ DOCUMENT_CHUNK : split_into
-    DOCUMENT_CHUNK ||--o{ ENTITY_MENTION : contains
-    DOCUMENT_CHUNK ||--o{ TOPIC_ASSIGNMENT : has
-    RAW_DOCUMENT ||--o{ SENTIMENT_SCORE : has
-
-    AGENT_RUN ||--o{ AGENT_STEP : contains
-    AGENT_STEP ||--o{ LLM_CALL : makes
-    AGENT_STEP ||--o{ TOOL_CALL : makes
-    AGENT_RUN ||--o| HITL_ITEM : triggers
+    Security ||--o{ AdjustedBar : "prices"
+    Security ||--o{ CorporateAction : "has"
+    PortfolioHoldings }o--|{ Security : "holds"
+    PortfolioHoldings ||--o{ OptimizationRun : "optimizes"
+    OptimizationRun ||--o| RiskTearsheet : "produces"
+    BacktestRun }o--|{ Security : "simulates"
+    BacktestRun ||--o| RiskTearsheet : "produces"
 ```
 
-## Aggregates
+`BacktestRun` and its edges are `[Deferred Post-v1]`.
 
-### Market Data Aggregate
+## `OptimizationRun` State Machine (Planned — E03)
 
-**Root:** `Instrument`
-
-| Entity | Description |
-|--------|-------------|
-| `Instrument` | Canonical symbol with metadata (exchange, sector, active status) |
-| `MarketBarRaw` | Raw OHLCV bar (hypertable, partitioned by time) |
-| `MarketBarAdjusted` | Split/dividend-adjusted bar |
-| `CorporateAction` | Splits, dividends, mergers |
-| `DataGap` | Detected missing data points |
-| `DataLineage` | Provenance tracking per ingested record |
-| `Outbox` | Transactional outbox for event publishing |
-
-**Business Rules:**
-- Bars are deduplicated on `(symbol, ts, resolution, source)`
-- Corporate actions trigger full adjustment rebuild for affected symbols
-- Gaps are detected by comparing exchange calendar vs actual data
-- Compression policy: chunks older than 30 days are compressed
-
-### Portfolio Aggregate
-
-**Root:** `TargetPortfolio`
-
-| Entity | Description |
-|--------|-------------|
-| `TargetPortfolio` | Versioned target allocation per strategy per day |
-| `PortfolioWeight` | Per-asset weight within a portfolio |
-| `RiskReport` | VaR, CVaR, stress scenarios, factor exposure |
-| `RiskRejection` | Structured rejection with failed checks |
-| `AttributionRun` | Factor-model or Brinson PnL decomposition |
-| `FactorReturns` | Cached Ken French factor data (hypertable) |
-| `TaskRun` | Idempotency tracking for pipeline tasks |
-
-**Business Rules:**
-- Weights must sum to ≤ 1.0 (allows cash allocation)
-- Individual weight range: [-1.0, 1.0] (allows short positions)
-- Portfolio status: `passed`, `fallback_applied`, or `rejected`
-- Versioning: same strategy+date can have multiple versions
-- Attribution methods: `factor_ff5_mom` or `brinson`
-
-### Intelligence Aggregate
-
-**Root:** `AgentRun`
-
-| Entity | Description |
-|--------|-------------|
-| `AgentRun` | Top-level workflow execution |
-| `AgentStep` | Per-agent step within a run |
-| `LLMCallLedger` | Every LLM API call with cost/token tracking |
-| `ToolCallLedger` | Every tool invocation |
-| `PromptRegistry` | Versioned prompts with lifecycle (draft → promoted) |
-| `HITLQueue` | Human-in-the-loop approval items |
-
-**Business Rules:**
-- Runs have a cost budget (`max_cost_usd`, default $0.50)
-- Runs have a timeout (`timeout_s`, default 60s)
-- HITL items expire after a configurable TTL
-- Prompt versions follow a lifecycle: draft → promoted → deprecated
-
-### NLP/Alt-Data Aggregate
-
-**Root:** `RawDocument`
-
-| Entity | Description |
-|--------|-------------|
-| `RawDocument` | Immutable document metadata (body stored in MinIO) |
-| `DocumentChunk` | Token-aware text chunks with pgvector embeddings |
-| `EntityMention` | NER-detected entity spans |
-| `SentimentScore` | Per-doc per-ticker FinBERT sentiment |
-| `TopicAssignment` | BERTopic topic assignments per chunk |
-| `TopicModelRun` | BERTopic refit metadata |
-
-**Business Rules:**
-- Documents are deduplicated on `(source, source_doc_id)`
-- Chunks use 384-dimensional embeddings (BGE-small-en-v1.5)
-- HNSW index for approximate nearest neighbor search
-- Full-text search via GIN index on `to_tsvector('english', text)`
-- Point-in-time: `available_at = max(publish_ts, ingest_ts)`
-
-## Domain Events
-
-| Event | Source | Consumers |
-|-------|--------|-----------|
-| `BarEvent` | Market data ingestion | Feature store, streaming clients |
-| `CorporateActionEvent` | Market data ingestion | Adjustment worker |
-| `SignalEvent` | Strategy engine | Portfolio optimizer |
-| `DocumentIngestedEvent` | Alt-data ingestion | NLP pipeline |
-| `DocumentProcessedEvent` | NLP pipeline | RAG index, feature store |
-| `SentimentFeatureEvent` | NLP pipeline | Feature store |
-
-## Enumerations
-
-### Environment
-```
-local | ci | staging | prod
+```mermaid
+stateDiagram-v2
+    [*] --> pending
+    pending --> optimal: "solver returns optimal"
+    pending --> infeasible: "solver returns infeasible"
+    pending --> solver_error: "unbounded, timeout, or solver error"
+    optimal --> [*]
+    infeasible --> [*]
+    solver_error --> [*]
 ```
 
-### Role (RBAC)
-```
-viewer | analyst | operator | service
-```
+`INV-5`: for any non-`optimal` state the service stores and returns the raw `cvxpy` status and **no weights**. It never substitutes equal-weight or prior-weight fallbacks. `infeasible` runs should also return which constraint groups were active, so the user can relax them.
 
-### Resolution (Market Data)
-```
-1m | 5m | 15m | 1h | 1d
-```
+## Constraint Vocabulary `[Current / Live in libs/portfolio]`
 
-### AssetClass
-```
-equity | etf | crypto | forex | commodity
-```
+`beta`, `box`, `concentration`, `factor_neutral`, `liquidity`, `sector`, `tracking_error`, `turnover`. The studio exposes these as interactive controls. Binding-constraint and dual (shadow-price) sensitivity reporting is `(Planned — E03)` and is not implemented in the library today.
+
+## Stress Scenarios `[Current / Live in libs/portfolio]`
+
+`gfc_2008`, `covid_2020`, `rate_shock`, `flash_crash`.
+
+## Bitemporal Rules (`INV-2`)
+
+- Market and feature tables carry two timestamps in UTC `TIMESTAMPTZ`: `event_ts` (when the fact occurred) and `knowledge_ts` (when the system learned it).
+- Any query with an `as_of` excludes rows where `knowledge_ts > as_of`.
+- Corrections are new rows with a later `knowledge_ts`. Rows are not updated in place.
+- `market_bars_raw` and `market_bars_adjusted` are TimescaleDB hypertables on `ts`.
+- Known defects `(Planned — E02)`: `universe.members()` leaks delisted symbols across revisions, `adjustments.py` uses arithmetic dividend subtraction and leaves `vwap` unadjusted, and `features` retrieval resolves wrong table names.
+
+## Identifiers
+
+`astraeus_domain` provides `Symbol` and other identifier types (`ids.py`) and shared exceptions (`exceptions.py`).
+
+## Pruned / Non-Goals
+
+Entities for documents, chunks, embeddings, entity mentions, topics, agent runs, and recommendations belong to pruned modules. Their tables still exist in migrations `202605291600`, `202605311200`, and `202605311300` until a cleanup migration lands in E01 Story 3. Do not model new features on them.

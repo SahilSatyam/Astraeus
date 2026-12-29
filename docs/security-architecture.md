@@ -1,264 +1,75 @@
 # Security Architecture
 
-## Overview
+Status tags are defined in [architecture-overview.md](architecture-overview.md). Binding rules: `INV-1`, `INV-3`, `INV-4`, `INV-7`, `AD-3`, `AD-4`, `AD-5`.
 
-Astraeus implements defense-in-depth security across authentication, authorization, secrets management, rate limiting, and supply chain hardening.
+## Threat Model
 
-## Authentication
+Astraeus is a single-operator, analysis-only tool. The assets are private portfolio holdings and the operator's data-provider keys. The main exposures are an unauthenticated API on a public VPS, a public read-only demo that must never accept writes, and secrets in configuration. There is no payment flow, no brokerage credential, and no multi-tenant data.
 
-### JWT-Based Authentication
+## Controls
+
+| Control | Rule | Status |
+|---------|------|--------|
+| Analysis-only (`INV-1`) | No order submission, broker credentials, or trade routing anywhere. `scripts/import_audit.py` checks imports. | `[Current / Live]` as policy; audit scope widened in E01 Story 3 |
+| Fail-closed auth (`INV-3`) | In any env other than `local`, `create_app` raises at startup if `ASTRAEUS_AUTH_ENABLED=false`. Non-health routes return `401` without credentials. | `[Current / Live]` |
+| JWT | HS256, `iss=astraeus`, `aud=astraeus-api`. Secret from `ASTRAEUS_AUTH_JWT_SECRET`. Non-local envs refuse default dev secrets. | `[Current / Live]` |
+| BFF token minting | `apps/web/src/app/api/proxy/[...path]/route.ts` signs HS256 JWTs with `jose` valid for 300 seconds or less. Browsers never hold the API secret. | `[Current / Live]` (Story 2 merged); lifetime cap per `AD-4` |
+| RBAC | `Role` is `VIEWER`, `ANALYST`, `OPERATOR`, or `SERVICE`. `require_role(...)` guards mutations, for example `POST /md/backfill` and `POST /md/replay` need `OPERATOR` or `SERVICE`. | `[Current / Live]` |
+| Public path matching | `public_paths` match on a slash boundary, so `/docs` does not also expose `/docs-secret`. | `[Current / Live]` |
+| No dynamic SQL routes (`INV-4`) | The two former dynamic-SQL feature routes (registration and backfill) were deleted. A route-audit test should keep the count at zero. | `[Current / Live]` removal; audit test `(Planned — E01 Story 3)` |
+| Read-only demo (`INV-7`, `AD-5`) | `ReadOnlyDemoMiddleware` returns RFC 7807 `403` for `POST`, `PUT`, `PATCH`, `DELETE` on non-health paths. Anonymous `GET`/`HEAD` map to `Role.VIEWER`. | `[Current / Live]` in FastAPI; BFF behavior to be verified |
+| Middleware order (`AD-3`) | `ProxyHeadersMiddleware` is registered last so it runs outermost and `RateLimitMiddleware` sees the real client IP. `ASTRAEUS_API_FORWARDED_ALLOW_IPS` lists trusted proxy addresses (default `127.0.0.1`). In prod, set it to the Caddy address, not `*` unless the API port is unreachable except through Caddy. | `[Current / Live]` |
+| Rate limiting | `InMemoryRateLimiter`, keyed by client IP, per-prefix limits from `ASTRAEUS_RATE_LIMIT_*`. State is per process and resets on restart. | `[Current / Live]` |
+| Error envelope | RFC 7807 `application/problem+json`. Error bodies carry `trace_id`, not stack traces. | `[Current / Live]` |
+| Secrets | `SecretStr` for passwords and keys. Never committed. `.env`, `.env.prod` are untracked. `scripts/env-lint.py` and `gitleaks` check `.env.example`. | `[Current / Live]` |
+| TLS | Caddy provides automatic HTTPS. Traffic between containers on the Compose network is plain HTTP. | `[Current / Live]` in `compose.prod.yml` |
+| Backups | Encrypted `pg_dump` and a tested `pg_restore` drill. Current `scripts/backup-db.sh` dumps are **not encrypted**. | `(Planned — E05)` |
+| Supply chain | Trivy config scan (`infra-lint.yml`), `gitleaks`, ADR required for top-level dependency changes (`adr-check.yml`). | `[Current / Live]` |
+
+## Authentication Flow
 
 ```mermaid
 sequenceDiagram
-    participant Browser
-    participant NextAuth
-    participant Web App
-    participant API
-    participant Auth Middleware
-
-    Browser->>Web App: Login
-    Web App->>NextAuth: Authenticate
-    NextAuth->>NextAuth: Create JWT (HS256)
-    NextAuth-->>Browser: Set session cookie
-    Browser->>API: Request + Authorization: Bearer {jwt}
-    API->>Auth Middleware: Validate JWT
-    Auth Middleware->>Auth Middleware: Verify signature (shared secret)
-    Auth Middleware->>Auth Middleware: Check expiry, issuer, audience
-    Auth Middleware-->>API: Principal {subject, role, permissions}
+    participant B as Browser
+    participant W as Next.js with NextAuth 4
+    participant P as BFF proxy route
+    participant A as FastAPI
+    B->>W: "sign in with credentials"
+    W-->>B: "session cookie"
+    B->>P: "request to /api/proxy/..."
+    P->>P: "mint HS256 JWT, 300 s or less, iss astraeus, aud astraeus-api"
+    P->>A: "forward to /path with Bearer token"
+    A->>A: "verify signature, exp, iss, aud, then resolve Principal and Role"
+    A-->>P: "response or problem+json"
+    P-->>B: "response"
 ```
 
-### Configuration
-
-| Setting | Default | Description |
-|---------|---------|-------------|
-| `ASTRAEUS_AUTH_JWT_SECRET` | `change-me-in-production` | Shared signing secret |
-| `ASTRAEUS_AUTH_JWT_ALGORITHM` | `HS256` | HMAC-SHA256 |
-| `ASTRAEUS_AUTH_JWT_ISSUER` | `astraeus` | Token issuer claim |
-| `ASTRAEUS_AUTH_JWT_AUDIENCE` | `astraeus-api` | Token audience claim |
-| `ASTRAEUS_AUTH_ACCESS_TOKEN_EXPIRE_SECONDS` | `3600` | 1 hour TTL |
-| `ASTRAEUS_AUTH_SERVICE_TOKEN_EXPIRE_SECONDS` | `86400` | 24 hour TTL (service-to-service) |
-| `ASTRAEUS_AUTH_ENABLED` | `true` | Can disable for local dev |
-
-### Public Paths (no auth required)
-
-- `/healthz`, `/readyz`, `/metrics`
-- `/health/live`, `/health/ready`
-- `/docs`, `/openapi.json`
-
-### Fail-Safe: Default Secret Rejection
-
-The `AuthSettings` model validator refuses to start in staging/prod with the default development JWT secret:
-
-```python
-@model_validator(mode="after")
-def _reject_default_secret_outside_local(self) -> AuthSettings:
-    env = os.environ.get("ASTRAEUS_ENV", "local")
-    if env in {"staging", "prod"} and self.jwt_secret == "change-me-in-production":
-        raise ValueError("Refusing to start with default JWT secret")
-```
-
----
-
-## Authorization (RBAC)
-
-### Role Hierarchy
-
-```mermaid
-graph TD
-    Viewer[Viewer] --> Analyst[Analyst]
-    Analyst --> Operator[Operator]
-    Service[Service - Internal]
-```
-
-### Permission Matrix
-
-| Permission | Viewer | Analyst | Operator | Service |
-|------------|:------:|:-------:|:--------:|:-------:|
-| `read:market_data` | ✓ | ✓ | ✓ | ✓ |
-| `read:features` | ✓ | ✓ | ✓ | ✓ |
-| `read:analytics` | ✓ | ✓ | ✓ | ✓ |
-| `write:recommendations` | | ✓ | ✓ | ✓ |
-| `write:agents` | | ✓ | ✓ | ✓ |
-| `approve:recommendations` | | ✓ | ✓ | ✓ |
-| `write:strategies` | | | ✓ | ✓ |
-| `admin:all` | | | ✓ | ✓ |
-
-### Enforcement
-
-```python
-# Route-level enforcement via FastAPI dependencies
-@router.post("/agents/runs")
-async def start_agent_run(
-    user: Annotated[Principal, Depends(require_analyst_or_above)],
-): ...
-```
-
----
-
-## Rate Limiting
-
-### Architecture
+## Demo-Mode Guard
 
 ```mermaid
 flowchart TD
-    A[Request] --> B{Path in skip list?}
-    B -->|Yes /healthz, /metrics| C[Pass through]
-    B -->|No| D{Mutating method?}
-    D -->|GET| C
-    D -->|POST/PUT/PATCH/DELETE| E[Compute rate limit key]
-    E --> F{Redis available?}
-    F -->|Yes| G[Redis sliding window]
-    F -->|No| H[In-memory fallback]
-    G --> I{Under limit?}
-    H --> I
-    I -->|Yes| J[Process request]
-    I -->|No| K[429 Too Many Requests]
+    R["Request"] --> D{"ASTRAEUS_READ_ONLY_DEMO is true?"}
+    D -->|"no"| N["Normal auth path"]
+    D -->|"yes"| M{"Mutating method on a non-health path?"}
+    M -->|"yes"| F["403 problem+json: astraeus.api.read_only_demo"]
+    M -->|"no"| V["Serve as Role.VIEWER"]
 ```
 
-### Per-Route Limits
+## Operator Checklist for a Public Deployment
 
-| Route Prefix | Limit (rpm) | Rationale |
-|--------------|:-----------:|-----------|
-| Global default | 300 | General API protection |
-| `/agents/runs` | 20 | Expensive AI workflows |
-| `/reco/replay` | 5 | Heavy pipeline replay |
+1. `ASTRAEUS_ENV=prod` (the enum is `local`, `ci`, `staging`, `prod`; never `production`).
+2. Strong `ASTRAEUS_AUTH_JWT_SECRET` and `ASTRAEUS_DB_PASSWORD`. Startup rejects defaults.
+3. `ASTRAEUS_AUTH_ENABLED=true`.
+4. `ASTRAEUS_API_FORWARDED_ALLOW_IPS` set to the proxy address.
+5. Only Caddy publishes ports 80 and 443. Do not publish `api:8000` or Postgres.
+6. For a public showcase, set `ASTRAEUS_READ_ONLY_DEMO=true` and load a pre-seeded dataset only.
 
-### Implementation Details
+## Pruned / Non-Goals
 
-- **Algorithm:** Sliding window using Redis sorted sets (ZADD/ZREMRANGEBYSCORE/ZCARD)
-- **Key format:** `ratelimit:{client_ip}:{path_segment}`
-- **Fail-open:** Redis errors don't block requests (logged as warning)
-- **Headers:** `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `Retry-After`
-
----
-
-## Secrets Management
-
-### Development
-
-- `.env` file (gitignored) with development defaults
-- `.env.example` committed as template
-- `scripts/env-lint.py` ensures `.env.example` covers all Settings fields
-
-### Production
-
-- `.env.prod` on VPS (not in repository)
-- GitHub Secrets for CI/CD (VPS_HOST, VPS_USER, VPS_SSH_KEY)
-- No secrets in Docker images
-
-### Validation
-
-The `Settings` model validator rejects default development secrets in staging/prod:
-- `ASTRAEUS_DB_PASSWORD` ≠ "astraeus"
-- `ASTRAEUS_MINIO_SECRET_KEY` ≠ "astraeus123"
-- `ASTRAEUS_AUTH_JWT_SECRET` ≠ "change-me-in-production"
-
----
-
-## Supply Chain Security
-
-### GitHub Actions Hardening
-
-All third-party actions are pinned by commit SHA (not tag):
-```yaml
-- uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-```
-
-Dependabot is configured to propose SHA bumps automatically.
-
-### Pre-Commit Hooks
-
-| Hook | Purpose |
-|------|---------|
-| `gitleaks` | Detect secrets in commits |
-| `detect-private-key` | Block private key commits |
-| `check-added-large-files` | Prevent accidental large file commits (>500KB) |
-| `ruff` | Lint for security issues (S rules) |
-
-### CI Security Checks
-
-- **gitleaks-action** — Full repository secret scan
-- **Trivy config scan** — HIGH/CRITICAL severity, exit-code 1
-- **Import audit** — Ensures analysis/agent modules never import broker SDKs
-- **Policy checks** — No `latest` tags, no hardcoded secrets in manifests
-
----
-
-## API Security
-
-### Input Validation
-
-- All request bodies validated via Pydantic models
-- Path parameters validated (e.g., UUID format check)
-- Query parameters typed and bounded
-
-### Response Security
-
-- `X-Request-Id` header on every response (correlation)
-- No stack traces in production error responses
-- RFC 7807 Problem Details format for errors
-
-### Proxy Security
-
-- `ProxyHeadersMiddleware` trusts `X-Forwarded-For` from configured CIDR
-- Real client IP used for rate limiting and audit logging
-- CORS not configured (same-origin via Caddy in prod)
-
----
-
-## Trust Boundary Diagram
-
-```mermaid
-flowchart TD
-    subgraph "Untrusted (Internet)"
-        Client[Client Browser]
-        Attacker[Potential Attacker]
-    end
-
-    subgraph "DMZ (Cloudflare)"
-        CF[DDoS Protection + WAF]
-    end
-
-    subgraph "Trust Boundary 1 (TLS Termination)"
-        Caddy[Caddy Reverse Proxy]
-    end
-
-    subgraph "Trust Boundary 2 (Authentication)"
-        Auth[JWT Validation]
-        RateLimit[Rate Limiter]
-    end
-
-    subgraph "Trust Boundary 3 (Authorization)"
-        RBAC[Role-Based Access Control]
-    end
-
-    subgraph "Trusted (Internal)"
-        API[API Service]
-        DB[(PostgreSQL)]
-        Redis[(Redis)]
-    end
-
-    Client --> CF --> Caddy
-    Attacker --> CF
-    Caddy --> Auth --> RateLimit --> RBAC
-    RBAC --> API
-    API --> DB
-    API --> Redis
-```
-
----
-
-## Data Protection
-
-### At Rest
-- PostgreSQL data on Docker volumes (host filesystem encryption recommended)
-- MinIO objects on Docker volumes
-- Redis AOF persistence
-
-### In Transit
-- TLS 1.3 (Caddy auto-HTTPS) for external traffic
-- Unencrypted within Docker bridge network (acceptable for single-host)
-
-### Sensitive Data Handling
-- Passwords stored as `SecretStr` (Pydantic) — never serialized to logs
-- `Redactor` processor scrubs sensitive keys from structured logs
+| Item | Status | Note |
+|------|--------|------|
+| Prompt-injection isolation, output validation, LLM budget caps | `[Pruned / Removed]` | Applied to the removed agent and RAG scope. An optional `ai` profile is `[Deferred]` (`OQ-1`) and would need its own review. |
+| Shared-store distributed rate limiting | `[Pruned / Removed]` | `apps/api/astraeus_api/rate_limit.py` still contains a Redis-backed limiter selected by `ASTRAEUS_RATE_LIMIT_REDIS_URL`. Delete it in E01 Story 3 (`AD-2`). |
+| Object-store secrets and Redis passwords | `[Pruned / Removed]` | `libs/config` still defines these settings. Remove in E01 Story 3. |
+| OIDC and multi-user identity | `[Pruned / Removed]` | Single-operator model |
+| Broker credential storage | `[Pruned / Removed]` | `INV-1` |

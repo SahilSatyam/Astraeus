@@ -1,226 +1,141 @@
 # Architecture Overview
 
-## Executive Summary
+Astraeus is a **Local-First Interactive `cvxpy` Constraint & Portfolio Stress-Test Studio**. It is strictly analysis-only, deterministic-first, and built for a single operator on a laptop or one VPS, with an optional public `READ_ONLY_DEMO`. The decision is recorded in [ADR-0002](adr/0002-cvxpy-constraint-stress-studio-pivot.md).
 
-Astraeus is an AI-powered quantitative market research and portfolio analysis platform. It combines historical and streaming market data ingestion, point-in-time feature engineering, NLP-driven alternative data analysis, strategy backtesting, portfolio optimization and risk analytics, and an AI research copilot into a single deployable stack.
+## Status Legend
 
-> **Scope note (2026-12-05):** Astraeus is strictly an **analysis-only platform** — it does not submit orders or perform live/paper trading.
+| Tag | Meaning |
+|-----|---------|
+| `[Current / Live]` | Verified against `main` |
+| `[Target v1]` | Planned epic; not yet mounted or deployed. Shown as `(Planned — E0X)` |
+| `[Deferred]` | Retained or parked; not part of the v1 launch wedge |
+| `[Pruned / Removed]` | Out of scope; listed only in "Pruned / Non-Goals" tables |
 
-**Business Problem:** Provide a solo researcher or small team with institutional-grade quantitative research, backtesting, and portfolio risk analytics — at a fraction of the cost (~$30–87/month on a single VPS).
+## Epic Status
 
-**Key Goals:**
-- Historical and real-time market data ingestion with gap detection and lineage
-- Point-in-time (PIT) feature engineering free of lookahead bias
-- Strategy backtesting with realistic fill and transaction-cost models
-- AI-assisted research theses and analytical recommendations (RAG + multi-agent)
-- Portfolio optimization, regime detection, and risk analytics (VaR, CVaR, stress tests, factor attribution)
-- Full observability and reproducibility
+| Epic | Scope | Status |
+|------|-------|--------|
+| E01 | Security, contracts, pruning, truthful CI | Stories 1 (API auth, contracts, SQL-route removal, demo guard) and 2 (Next.js shell, signed BFF proxy) are merged. Story 3 (dead-module pruning, image diet, CI gate) is not done. |
+| E02 | Zero-key PIT market data and universe | `(Planned — E02)`. Adapters and bitemporal schema exist; auto-seeding and adjustment fixes are not done. |
+| E03 | Portfolio and `cvxpy` risk studio | `(Planned — E03)`. `libs/portfolio` exists; `apps/api` mounts no `/portfolio/*` routes and `apps/web` has no portfolio pages. |
+| E05 | Single-command ops and `READ_ONLY_DEMO` | Demo guard middleware is `[Current / Live]`. Compose, Caddy, backup, and migration-on-start changes are `(Planned — E05)`. |
+| E04 | Backtest and HMM regime lab | `[Deferred]` post-v1. |
 
-## Non-Functional Requirements
+Build order is E01 → E02 → E03 → E05. The initiative, PRD, and OKRs live in `_bmad-output/initiative-astraeus-v1/`.
 
-| Requirement | Target |
-|-------------|--------|
-| Scalability | ~500 concurrent users on single VPS (16GB RAM) |
-| Availability | 99.5% uptime (single-node, graceful degradation) |
-| Latency (API) | p95 < 250ms for CRUD, p95 < 2s for AI workflows |
-| Data Freshness | Real-time streaming (sub-second), batch nightly |
-| Security | JWT auth, RBAC, secrets validation, rate limiting |
-| Observability | Structured logging, distributed tracing, metrics |
-| Cost | ~$30–87/month on a single VPS (plus optional LLM/data API usage) |
+## Goals and Targets
+
+The OKR bands below are proposed targets from the PRD. They are not measured results.
+
+| Target | Band |
+|--------|------|
+| Clone to seeded Data Health view and portfolio tearsheet | 5 minutes or less, zero paid API keys (`OKR-1`) |
+| 50-asset, 5-year CSV import to solved allocation and tearsheet | 5 seconds or less (`OKR-2`) |
+| Unauthenticated non-health routes, dynamic SQL routes | 0 (`OKR-3`) |
+| CI runs full retained Python and web suites | `OKR-4` |
+| Math and PIT parity against reference fixtures | within 1e-6 (`OKR-5`) |
+| Core API image | 800 MB or less compressed (`OKR-6`) |
+| Host | 2–4 vCPU, 4–8 GB RAM, about $30–$50 per month |
 
 ## Architectural Principles
 
-1. **Monorepo with workspace isolation** — All 19 Python libraries and 3 apps share a single lockfile and maintain strict import boundaries.
-2. **Event-driven where it matters** — Outbox pattern for reliable event publishing; Redis Streams for inter-service communication.
-3. **Fail-fast on misconfiguration** — Services refuse to boot in staging/prod with default development secrets.
-4. **Point-in-time correctness** — All financial data uses bitemporal modeling (event_ts + knowledge_ts) to prevent lookahead bias.
-5. **Defense in depth** — Rate limiting, JWT/RBAC enforcement, prompt-injection isolation, and output validation.
-6. **Observability by default** — Every request gets a trace_id, request_id, and structured log context.
+1. **Modular monolith.** One FastAPI service runs deterministic `libs/*` packages in process. `cvxpy` solves run through `asyncio.to_thread` with a bounded budget (`AD-7`).
+2. **Point-in-time correctness.** Market and feature data carry `event_ts` and `knowledge_ts` in UTC `TIMESTAMPTZ`. Queries exclude rows with `knowledge_ts > as_of` (`INV-2`).
+3. **Explicit solver truth.** A non-optimal `cvxpy` status is returned as-is. The service never fabricates fallback weights (`INV-5`).
+4. **Fail closed.** Outside `local`, startup refuses to run with auth disabled, and non-health routes return `401` without credentials (`INV-3`).
+5. **No dynamic SQL routes** (`INV-4`) and no trading surface (`INV-1`).
+6. **Frozen package names** (`AD-1`). Surviving `astraeus_*` packages are not renamed.
 
-## Design Decisions and Trade-offs
+## Binding Decisions
 
-| Decision | Rationale | Trade-off |
-|----------|-----------|-----------|
-| Single VPS deployment | Cost efficiency, operational simplicity | No HA, single point of failure |
-| PostgreSQL + TimescaleDB | One database for OLTP + time-series + vectors | Higher memory usage vs. specialized stores |
-| Redis for everything (cache, streams, rate limiting) | Operational simplicity | Not as durable as Kafka for event streaming |
-| Monorepo (uv workspace) | Single lockfile, atomic refactors, shared CI | Larger clone, longer initial sync |
-| FastAPI + async | High throughput on single process, native async DB | Python GIL limits CPU-bound work |
-| Docker Compose (not K8s) for prod | Simplicity for single-node | Manual scaling, no auto-healing |
+| ID | Rule |
+|----|------|
+| `AD-1` | Prune dead and AI modules without renaming survivors |
+| `AD-2` | Core infrastructure is `postgres`, `api`, `web`, `caddy` (prod), and a one-shot `workers` seed job. Rate limiting is in-memory. |
+| `AD-3` | Fail-closed auth. `ProxyHeadersMiddleware` is registered last so it runs outermost. No dynamic SQL routes. |
+| `AD-4` | FastAPI routers are unprefixed. Caddy strips `/api/v1/*` and sends `/api/auth/*` to `web:3000`. The BFF proxy mints HS256 JWTs valid for 300 seconds or less. |
+| `AD-5` | `ASTRAEUS_READ_ONLY_DEMO=true` returns `403` on non-health mutations and serves `GET`/`HEAD` as `Role.VIEWER`. |
+| `AD-6` | `libs/contracts` imports `datetime`, `date`, and `Decimal` unconditionally. |
+| `AD-7` | `cvxpy` solves use `asyncio.to_thread` with a 3 s solver limit and 8 s outer timeout. Raw status is persisted. |
 
----
+Invariants `INV-1`..`INV-7` are defined in `_bmad-output/initiative-astraeus-v1/prd-astraeus-v1/prd-astraeus-v1.md`.
 
-## High-Level Architecture Diagram
-
-```mermaid
-C4Context
-    title Astraeus System Context
-
-    Person(user, "Researcher/Analyst", "Uses web UI and API")
-    System(astraeus, "Astraeus Platform", "AI-powered quant research & portfolio analysis platform")
-    System_Ext(alpaca, "Alpaca Data", "Market data streaming & historical bars (read-only)")
-    System_Ext(polygon, "Polygon.io", "Historical market data")
-    System_Ext(yahoo, "Yahoo Finance", "Free historical data")
-    System_Ext(fred, "FRED", "Economic indicators")
-    System_Ext(reddit, "Reddit API", "Alternative data")
-    System_Ext(llm, "LLM APIs", "Claude / GPT-4")
-    System_Ext(huggingface, "HuggingFace", "NLP models (FinBERT, embeddings)")
-
-    Rel(user, astraeus, "HTTPS / WebSocket")
-    Rel(astraeus, alpaca, "REST / WebSocket")
-    Rel(astraeus, polygon, "REST")
-    Rel(astraeus, yahoo, "REST")
-    Rel(astraeus, fred, "REST")
-    Rel(astraeus, reddit, "REST")
-    Rel(astraeus, llm, "REST")
-    Rel(astraeus, huggingface, "Model download")
-```
-
-## Container Diagram
-
-```mermaid
-C4Container
-    title Astraeus Container Diagram
-
-    Person(user, "User")
-
-    Container_Boundary(frontend, "Frontend") {
-        Container(web, "Web App", "Next.js 16, React 19", "SPA with SSR")
-    }
-
-    Container_Boundary(gateway, "Reverse Proxy") {
-        Container(caddy, "Caddy", "HTTP/2, auto-TLS", "Routes traffic, terminates TLS")
-    }
-
-    Container_Boundary(backend, "Backend Services") {
-        Container(api, "API Service", "FastAPI, Python 3.14", "Main CRUD, analytics, AI copilot, recommendations")
-        Container(workers, "Workers", "Python 3.14, asyncio", "Streaming, outbox relay, nightly & NLP batch")
-    }
-
-    Container_Boundary(data, "Data Layer") {
-        ContainerDb(postgres, "PostgreSQL 16", "TimescaleDB + pgvector", "OLTP, time-series, embeddings")
-        ContainerDb(redis, "Redis 7.2", "Cache + Streams", "Rate limiting, event bus, task queue")
-        ContainerDb(minio, "MinIO", "S3-compatible", "Documents, model artifacts")
-    }
-
-    Container_Boundary(obs, "Observability") {
-        Container(jaeger, "Jaeger", "Tracing", "Distributed trace collection")
-        Container(prometheus, "Prometheus", "Metrics", "Time-series metrics store")
-        Container(grafana, "Grafana", "Dashboards", "Visualization and alerting")
-    }
-
-    Rel(user, caddy, "HTTPS")
-    Rel(caddy, web, "/")
-    Rel(caddy, api, "/api/*, /ws/*")
-    Rel(web, api, "REST/WS")
-    Rel(api, postgres, "asyncpg")
-    Rel(api, redis, "redis-py")
-    Rel(api, minio, "S3 API")
-    Rel(workers, postgres, "asyncpg")
-    Rel(workers, redis, "Streams")
-    Rel(api, jaeger, "OTLP/gRPC")
-    Rel(prometheus, api, "scrape /metrics")
-    Rel(grafana, prometheus, "PromQL")
-```
-
-## Request Lifecycle
-
-```mermaid
-sequenceDiagram
-    participant Client
-    participant Caddy
-    participant API
-    participant Middleware
-    participant Router
-    participant DB
-    participant Redis
-
-    Client->>Caddy: HTTPS Request
-    Caddy->>API: HTTP (stripped TLS)
-    API->>Middleware: ProxyHeaders (extract real IP)
-    Middleware->>Middleware: RequestContext (bind request_id, trace_id)
-    Middleware->>Middleware: RateLimit (check Redis/in-memory)
-    alt Rate Limited
-        Middleware-->>Client: 429 Too Many Requests
-    end
-    Middleware->>Router: Route to handler
-    Router->>DB: Query (async SQLAlchemy)
-    DB-->>Router: Result
-    Router-->>API: Response
-    API-->>Caddy: HTTP Response
-    Caddy-->>Client: HTTPS Response
-```
-
-## Event Flow (Outbox Pattern)
-
-```mermaid
-sequenceDiagram
-    participant Service
-    participant DB
-    participant OutboxRelay
-    participant Redis Streams
-    participant Consumer
-
-    Service->>DB: INSERT data + INSERT outbox (same tx)
-    DB-->>Service: Committed
-    loop Every 2 seconds
-        OutboxRelay->>DB: SELECT unpublished FROM outbox
-        OutboxRelay->>Redis Streams: XADD event
-        OutboxRelay->>DB: UPDATE outbox SET published_at = now()
-    end
-    Consumer->>Redis Streams: XREAD (blocking)
-    Redis Streams-->>Consumer: Event payload
-```
-
-## Data Flow Overview
+## System Context
 
 ```mermaid
 flowchart LR
-    subgraph Sources
-        A[Alpaca WS]
-        B[Polygon REST]
-        C[Yahoo Finance]
-        D[FRED]
-        E[Reddit]
-        F[RSS/EDGAR]
-    end
-
-    subgraph Ingestion
-        G[Streaming Worker]
-        H[Batch Backfill]
-        I[Alt-Data Ingest]
-    end
-
-    subgraph Storage
-        J[(PostgreSQL + TimescaleDB)]
-        K[(Redis Streams)]
-        L[(MinIO)]
-    end
-
-    subgraph Processing
-        M[NLP Pipeline]
-        N[Feature Store]
-        O[Regime Detection]
-    end
-
-    subgraph Output
-        P[Portfolio Optimizer & Risk]
-        Q[Recommender]
-        R[AI Research Copilot]
-        S[Research UI & Reports]
-    end
-
-    A --> G --> J
-    B --> H --> J
-    C --> H
-    D --> H
-    E --> I --> L
-    F --> I
-    I --> M --> J
-    J --> N --> J
-    J --> O --> J
-    N --> P --> S
-    N --> Q --> R
-    J --> R
-    R --> S
+    User["Solo analyst or demo visitor"] -->|"HTTPS"| Caddy["Caddy (prod)"]
+    Caddy -->|"/ and /api/auth/*"| Web["apps/web: Next.js 16 and BFF proxy"]
+    Caddy -->|"/api/v1/* (prefix stripped)"| API["apps/api: FastAPI"]
+    Web -->|"HS256 JWT, 300 s or less"| API
+    API --> DB[("PostgreSQL 16 and TimescaleDB 2.15")]
+    Workers["apps/workers"] --> DB
+    YF["Yahoo Finance (zero-key default)"] -->|"daily bars and actions"| Workers
+    Opt["Polygon, Alpaca, FRED (optional user keys)"] -->|"bars and macro series"| Workers
+    CSV["Analyst CSV or JSON holdings"] -->|"upload (Planned — E03)"| Web
 ```
+
+## Container View
+
+```mermaid
+flowchart TD
+    subgraph Edge["Edge (prod)"]
+        Caddy["caddy:2-alpine"]
+    end
+    subgraph App["Application"]
+        Web["web: Next.js 16, React 19"]
+        API["api: FastAPI, Python 3.14"]
+        Seed["workers: one-shot seed (Planned — E02)"]
+    end
+    subgraph Data["Data"]
+        PG[("postgres: timescale/timescaledb:2.15.0-pg16")]
+    end
+    Caddy --> Web
+    Caddy --> API
+    Web --> API
+    API --> PG
+    Seed --> PG
+```
+
+Observability (`structlog`, OpenTelemetry, Prometheus `/metrics`) is described in [observability.md](observability.md).
+
+## API Request Lifecycle
+
+Starlette runs middleware in the reverse of registration order. `create_app` registers `RequestContextMiddleware`, `RateLimitMiddleware`, `ReadOnlyDemoMiddleware`, then `ProxyHeadersMiddleware`, so requests pass through them in this order `[Current / Live]`:
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant X as Caddy
+    participant P as ProxyHeadersMiddleware
+    participant R as ReadOnlyDemoMiddleware
+    participant L as RateLimitMiddleware
+    participant Q as RequestContextMiddleware
+    participant H as Router and auth dependency
+    C->>X: HTTPS request
+    X->>P: HTTP with X-Forwarded-For
+    P->>R: client IP resolved
+    R->>L: "403 if demo mode and mutating method"
+    L->>Q: "429 if over limit"
+    Q->>H: request_id and trace_id bound
+    H-->>C: response, errors as application/problem+json
+```
+
+## Data Flows
+
+The three v1 flows are described in [data-flow.md](data-flow.md).
+
+## Pruned / Non-Goals
+
+| Item | Status | Reason |
+|------|--------|--------|
+| Order execution, brokers, OMS, kill-switch, reconciliation loop | `[Pruned / Removed]` | `INV-1` |
+| Multi-agent orchestration, recommender, approval routes, prompt registry | `[Pruned / Removed]` | `AD-1` |
+| FinBERT, BERTopic, spaCy, reranking, vector search, CUDA `torch` | `[Pruned / Removed]` | `AD-1`, `OKR-6` |
+| Redis, MinIO, Celery, Kubernetes, Kafka | `[Pruned / Removed]` | `AD-2` |
+| Real-time WebSocket streaming | `[Deferred]` | `OQ-2` |
+| Single-call research briefs (`ai` profile) | `[Deferred]` | `OQ-1` |
+| Backtest and HMM regime lab (`libs/strategy`, `libs/regime`) | `[Deferred]` | E04 post-v1 |
+| Multi-tenancy, OAuth signup, billing | `[Pruned / Removed]` | Not a hosted SaaS |
+
+Code that still exists on `main` for these items is listed in [system-components.md](system-components.md).

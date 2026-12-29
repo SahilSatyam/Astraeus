@@ -1,203 +1,94 @@
 # Data Flow
 
-## Overview
+Status tags are defined in [architecture-overview.md](architecture-overview.md). Astraeus v1 has three flows. Flows 2 and 3 are partly planned, so each step is tagged.
 
-Astraeus processes data through several distinct flows:
-1. **Real-time streaming** — Live market bars via WebSocket
-2. **Batch ingestion** — Historical backfill and nightly jobs
-3. **Event-driven** — Outbox pattern for reliable inter-service communication
-4. **NLP pipeline** — Document ingestion → chunking → embedding → indexing
-5. **Portfolio analysis pipeline** — Signals → optimization → risk validation → target portfolio & attribution reports (analysis-only)
+## Flow 1 — Zero-Key Market Data Seed (E02)
 
-## Real-Time Market Data Flow
+A one-shot `workers` job pulls daily bars and corporate actions from Yahoo Finance (`yfinance`, no API key), adjusts them, and stores them point-in-time.
+
+```mermaid
+flowchart LR
+    YF["Yahoo Finance (yfinance)"] --> AD["adapters/yahoo.py"]
+    AD --> ING["run_ingestion: SHA-256 payload hash"]
+    ING --> LIN[("data_lineage")]
+    ING -->|"validation failure"| DLQ[("DLQ")]
+    ING --> RAW[("market_bars_raw")]
+    RAW --> ADJ["adjustments.py: proportional split and dividend adjustment"]
+    ADJ --> BAR[("market_bars_adjusted: AdjustedBar")]
+    ING --> GAP["gap detection with exchange calendars"]
+    GAP --> GAPS[("data_gaps")]
+```
+
+| Step | Status |
+|------|--------|
+| Yahoo adapter, ingestion with hashing and lineage, DLQ, gap detection, hypertables | `[Current / Live]` in `libs/marketdata` |
+| `POST /md/backfill` on-demand trigger and read routes `/md/lineage`, `/md/gaps`, `/md/bars`, `/md/dlq` | `[Current / Live]` |
+| Proportional (geometric) dividend adjustment and `vwap` scaling | `(Planned — E02)` |
+| Auto-seed of a sample basket on startup with no keys | `(Planned — E02)` |
+| Optional Polygon, Alpaca, and FRED adapters with user keys | `[Current / Live]` adapters, wiring `(Planned — E02)` |
+
+Manual seeding today: `make backfill SYMBOLS=SPY,AAPL START=2024-01-01 END=2024-12-31` (runs `scripts/md-backfill.py`).
+
+All writes honor `INV-2`: each row carries `event_ts` and `knowledge_ts`.
+
+## Flow 2 — Private Holdings to Risk Tearsheet (E03)
+
+The analyst uploads a CSV or JSON of holdings. The browser never talks to FastAPI directly. Every call goes through the Next.js BFF at `/api/proxy/*`, which signs a short-lived HS256 JWT.
 
 ```mermaid
 sequenceDiagram
-    participant Alpaca WS
-    participant StreamingWorker
-    participant DB (TimescaleDB)
-    participant Outbox
-    participant OutboxRelay
-    participant Redis Streams
-    participant API (WebSocket)
-    participant Client
-
-    Alpaca WS->>StreamingWorker: Bar update (JSON)
-    StreamingWorker->>StreamingWorker: Validate + normalize
-    StreamingWorker->>DB (TimescaleDB): INSERT market_bars_raw
-    StreamingWorker->>Outbox: INSERT outbox (same tx)
-    Note over StreamingWorker,Outbox: Atomic: data + event in one transaction
-    OutboxRelay->>Outbox: SELECT WHERE published_at IS NULL
-    OutboxRelay->>Redis Streams: XADD bars.{resolution}.{symbol}
-    OutboxRelay->>Outbox: UPDATE SET published_at = now()
-    API (WebSocket)->>Redis Streams: XREAD (blocking)
-    API (WebSocket)->>Client: Push bar update
+    participant U as Analyst browser
+    participant W as Next.js BFF proxy
+    participant A as FastAPI
+    participant T as asyncio.to_thread
+    participant D as PostgreSQL
+    U->>W: "POST /api/proxy/portfolio/holdings (CSV or JSON)"
+    W->>A: "POST /portfolio/holdings with HS256 JWT, 300 s or less"
+    A->>D: validate tickers against Security, store PortfolioHoldings
+    U->>W: "POST /api/proxy/portfolio/optimize"
+    W->>A: "POST /portfolio/optimize"
+    A->>D: read AdjustedBar with knowledge_ts <= as_of
+    A->>T: "cvxpy solve (3 s solver limit, 8 s outer timeout)"
+    T-->>A: "weights and raw solver status"
+    A->>D: store OptimizationRun with raw status
+    A-->>W: "result, or problem+json with raw status"
+    U->>W: "GET /api/proxy/portfolio/tearsheet"
+    W->>A: "stress, VaR/CVaR, attribution, export"
+    A-->>U: "HTML or PDF tearsheet"
 ```
 
-## Batch Ingestion Flow
+| Step | Status |
+|------|--------|
+| BFF proxy that mints HS256 JWTs | `[Current / Live]` (`apps/web/src/app/api/proxy/[...path]/route.ts`) |
+| `/portfolio/*` routes, CSV import, `OptimizationRun` persistence, tearsheet export endpoint | `(Planned — E03)` |
+| Optimizers, constraints, stress scenarios, VaR/CVaR, attribution, report builders | `[Current / Live]` in `libs/portfolio`, not yet reachable over HTTP |
+| Interactive infeasibility diagnostics, binding constraints, shadow prices | `(Planned — E03)` |
+
+`INV-5`: for `infeasible`, `unbounded`, or `solver_error`, the response carries the raw status and no weights.
+
+## Flow 3 — `READ_ONLY_DEMO` Request Flow (E05)
+
+With `ASTRAEUS_READ_ONLY_DEMO=true`, a public visitor can browse a pre-seeded instance but cannot change anything (`INV-7`).
 
 ```mermaid
 flowchart TD
-    A[make backfill SYMBOLS=SPY START=... END=...] --> B[md-backfill.py]
-    B --> C{Source?}
-    C -->|yahoo| D[Yahoo Finance API]
-    C -->|alpaca| E[Alpaca Historical API]
-    C -->|polygon| F[Polygon.io API]
-    D --> G[Normalize to BarEvent schema]
-    E --> G
-    F --> G
-    G --> H[Validate schema_version + payload_hash]
-    H --> I[INSERT market_bars_raw]
-    I --> J[INSERT data_lineage]
-    J --> K[INSERT outbox]
-    K --> L[COMMIT transaction]
-    L --> M[Log ingestion_run metrics]
+    V["Visitor"] --> C["Caddy"]
+    C --> W["Next.js BFF proxy"]
+    W -->|"GET or HEAD, no credentials"| A["FastAPI"]
+    W -->|"POST, PUT, PATCH, DELETE"| BLK1["403 from BFF"]
+    A --> M{"ReadOnlyDemoMiddleware"}
+    M -->|"mutating method, non-health path"| BLK2["403 application/problem+json: astraeus.api.read_only_demo"]
+    M -->|"GET or HEAD"| AUTH["get_current_user resolves Role.VIEWER"]
+    AUTH --> R["Read-only handler"]
 ```
 
-## Outbox Relay Pattern
+| Step | Status |
+|------|--------|
+| `ReadOnlyDemoMiddleware` returns `403` on `POST`, `PUT`, `PATCH`, `DELETE` except health paths | `[Current / Live]` |
+| `AuthSettings.read_only_demo` resolves anonymous `GET`/`HEAD` as `Role.VIEWER` | `[Current / Live]` |
+| BFF passes unauthenticated `GET`/`HEAD` in demo mode and returns `403` on mutations | Specified in `AD-5`; verify in `apps/web` before relying on it |
+| Pre-seeded snapshot hosting (`OQ-4`) | `(Planned — E05)` |
 
-```mermaid
-flowchart TD
-    subgraph "Transaction Boundary"
-        A[Business Logic] --> B[INSERT data]
-        A --> C[INSERT outbox entry]
-        B --> D[COMMIT]
-        C --> D
-    end
+## Pruned / Non-Goals
 
-    subgraph "Relay Loop (every 2s)"
-        E[SELECT unpublished] --> F{Events found?}
-        F -->|Yes| G[XADD to Redis Stream]
-        G --> H[UPDATE published_at]
-        F -->|No| I[Sleep 2s]
-    end
-
-    subgraph "Consumer"
-        J[XREAD blocking] --> K[Process event]
-        K --> L[ACK]
-    end
-
-    D -.-> E
-    H -.-> J
-```
-
-**Design Decisions:**
-- Outbox guarantees at-least-once delivery (no lost events)
-- Redis Streams provide consumer groups for fan-out
-- 2-second relay interval balances latency vs DB load
-- If Redis is unavailable, relay logs events and retries
-
-## NLP Pipeline Flow
-
-```mermaid
-flowchart TD
-    subgraph Ingestion
-        A[Reddit/RSS/EDGAR] --> B[Raw Document]
-        B --> C[Store body in MinIO]
-        C --> D[INSERT raw_document metadata]
-    end
-
-    subgraph Chunking
-        D --> E[Load body from MinIO]
-        E --> F[Token-aware splitting]
-        F --> G[INSERT document_chunk]
-    end
-
-    subgraph Embedding
-        G --> H[sentence-transformers BGE-small]
-        H --> I[UPDATE chunk SET embedding = vector]
-    end
-
-    subgraph NER
-        G --> J[spaCy NER]
-        J --> K[INSERT entity_mention]
-    end
-
-    subgraph Sentiment
-        D --> L[FinBERT per ticker]
-        L --> M[INSERT sentiment_score]
-    end
-
-    subgraph Topics
-        G --> N[BERTopic fit/transform]
-        N --> O[INSERT topic_assignment]
-    end
-
-    subgraph Indexing
-        I --> P[HNSW vector index]
-        G --> Q[GIN full-text index]
-    end
-```
-
-## Portfolio Construction Pipeline
-
-```mermaid
-sequenceDiagram
-    participant Scheduler
-    participant FeatureStore
-    participant RegimeDetector
-    participant Strategy
-    participant Optimizer
-    participant RiskAnalytics
-    participant DB
-    participant ResearchUI
-
-    Scheduler->>FeatureStore: Materialize features (PIT)
-    FeatureStore->>RegimeDetector: Current regime?
-    RegimeDetector-->>Strategy: regime = {bull|bear|neutral}
-    Strategy->>Strategy: Generate signals
-    Strategy->>Optimizer: signals + constraints
-    Optimizer->>Optimizer: cvxpy solve (min variance / max Sharpe)
-    Optimizer->>RiskAnalytics: Proposed portfolio
-    RiskAnalytics->>RiskAnalytics: Check VaR, exposure, concentration
-    alt Risk Passed
-        RiskAnalytics->>DB: INSERT target_portfolio (status=passed)
-        RiskAnalytics->>DB: INSERT risk_report
-        DB-->>ResearchUI: Publish target portfolio & attribution
-    else Risk Failed (fallback)
-        RiskAnalytics->>Optimizer: Apply fallback constraints
-        Optimizer->>DB: INSERT target_portfolio (status=fallback_applied)
-    else Risk Rejected
-        RiskAnalytics->>DB: INSERT risk_rejection
-        Note over RiskAnalytics: Rejection logged for analysis review
-    end
-```
-
-## AI Copilot Flow
-
-```mermaid
-sequenceDiagram
-    participant User
-    participant API
-    participant Orchestrator
-    participant RAG
-    participant LLM (Claude)
-    participant DB
-
-    User->>API: POST /agents/runs {workflow: "trade_thesis", inputs: {symbol: "AAPL"}}
-    API->>Orchestrator: run_workflow()
-    Orchestrator->>DB: INSERT agent_run (status=running)
-    Orchestrator->>RAG: Retrieve relevant context
-    RAG->>DB: Hybrid search (BM25 + vector)
-    RAG-->>Orchestrator: Top-k chunks
-    Orchestrator->>LLM (Claude): Prompt + context
-    LLM (Claude)-->>Orchestrator: Structured output
-    Orchestrator->>DB: INSERT agent_step + llm_call_ledger
-    Orchestrator->>DB: UPDATE agent_run (status=completed, output=...)
-    API-->>User: 202 Accepted {run_id, status_url}
-    User->>API: GET /agents/runs/{run_id}
-    API-->>User: {status: "completed", output: {...}}
-```
-
-## Topic Naming Convention
-
-Events are published to Redis Streams with structured topic names:
-
-| Topic Pattern | Example | Description |
-|---------------|---------|-------------|
-| `bars.{resolution}.{symbol}` | `bars.1d.AAPL` | Price bar events |
-| `ticks.{symbol}` | `ticks.SPY` | Tick-level events |
-| `corporate_actions.{symbol}` | `corporate_actions.TSLA` | Splits, dividends |
-| `fundamentals.{symbol}` | `fundamentals.MSFT` | Fundamental data |
-| `macro.{indicator}` | `macro.GDP` | Macroeconomic indicators |
-| `dlq.{original_topic}` | `dlq.bars.1d.AAPL` | Dead letter queue |
+Real-time streaming, outbox-to-stream event relays, and document ingestion pipelines are not v1 flows. Streaming is `[Deferred]` (`OQ-2`). The outbox table and relay code still exist in `libs/marketdata` and `apps/workers` and are slated for removal or archival in E01 Story 3.

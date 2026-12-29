@@ -1,256 +1,93 @@
 # Troubleshooting Guide
 
+Status tags are defined in [architecture-overview.md](architecture-overview.md). Sections for E03 features are `(Planned — E03)`.
+
 ## Decision Tree
 
 ```mermaid
 flowchart TD
-    A[Problem Detected] --> B{What type?}
-    B -->|Startup failure| C[Stack Won't Start]
-    B -->|Runtime error| D[Service Errors]
-    B -->|Performance| E[Slow Responses]
-    B -->|Data issue| F[Data Problems]
-
-    C --> C1{Which service?}
-    C1 -->|Postgres| C2[Check port conflicts, disk space]
-    C1 -->|API| C3[Check migrations, env vars]
-    C1 -->|Redis| C4[Check memory, port conflicts]
-
-    D --> D1{Error code?}
-    D1 -->|500| D2[Check logs, traces, DB connectivity]
-    D1 -->|429| D3[Rate limited - check limits]
-    D1 -->|503| D5[Dependency unavailable]
-
-    E --> E1{Where?}
-    E1 -->|API| E2[Check DB pool, query plans]
-    E1 -->|Workers| E3[Check batch size, memory]
-    E1 -->|Frontend| E4[Check bundle size, API calls]
-
-    F --> F1{What kind?}
-    F1 -->|Missing data| F2[Check gaps, ingestion runs]
-    F1 -->|Stale data| F3[Check outbox relay, streaming]
-    F1 -->|Wrong data| F4[Check adjustments, lineage]
+    A["Problem"] --> B{"Where?"}
+    B -->|"Startup"| C["Stack or service will not start"]
+    B -->|"401 or 403"| D["Auth and demo mode"]
+    B -->|"Routing"| E["Proxy and Caddy"]
+    B -->|"Missing or stale data"| F["Market data"]
+    B -->|"Optimization"| G["cvxpy solve (Planned E03)"]
+    B -->|"Build"| H["uv, Python 3.14, Docker"]
+    C --> C1["See Startup"]
+    D --> D1["See Auth"]
+    E --> E1["See Routing"]
+    F --> F1["See Market data"]
+    G --> G1["See Solver"]
+    H --> H1["See Build"]
 ```
 
----
+## Startup
 
-## Common Issues
+| Symptom | Cause | Fix |
+|---------|-------|-----|
+| API exits with "Refusing to start in env=... with auth disabled" | `ASTRAEUS_ENV` is not `local` and `ASTRAEUS_AUTH_ENABLED=false` | Set `ASTRAEUS_AUTH_ENABLED=true`, or use `ASTRAEUS_ENV=local` for development |
+| Validation error on `ASTRAEUS_ENV` | The enum is `local`, `ci`, `staging`, `prod`. `production` is invalid. `compose.prod.yml` on `main` still uses `production` until E05. | Use `prod` |
+| API exits complaining about a default secret | Non-local env with a default `ASTRAEUS_DB_PASSWORD` or JWT secret | Set strong values in the env file |
+| `/readyz` returns `503` | Database unreachable | Check `docker compose ps`, the `ASTRAEUS_DB_*` values, and that migrations ran |
+| `relation ... does not exist` | Migrations not applied | `cd libs/db && uv run alembic upgrade head` |
+| Migration fails on `CREATE EXTENSION vector` | Migration `202605291600` still requires an extension the TimescaleDB image does not ship | Known defect, fix in E01 Story 3 (see [database-guide.md](database-guide.md)) |
+| Port 5432 or 8000 already in use | Another local service | Stop it or change the published port |
 
-### Stack Won't Start
+## Auth
 
-**Symptom:** `make dev` fails or containers keep restarting
+| Symptom | Cause | Fix |
+|---------|-------|-----|
+| `401` on every non-health route in prod | Expected without a token (`INV-3`) | Call through the web app, or send a valid Bearer token |
+| `401` even when signed in | JWT secret differs between `web` and `api`, or `iss` and `aud` differ | Align `ASTRAEUS_AUTH_JWT_SECRET`. Issuer is `astraeus`, audience is `astraeus-api`. |
+| `401` after a few minutes | BFF tokens last 300 seconds or less | Reload; the proxy mints a new token per request |
+| `403` on `POST` with `code: astraeus.api.read_only_demo` | `ASTRAEUS_READ_ONLY_DEMO=true` (`INV-7`) | Expected in demo mode. Unset the variable and restart to write. |
+| `403` with a role message | Route needs `OPERATOR` or `SERVICE` (for example `POST /md/backfill`) | Use a token with that role |
+| `429` for all users at once | The rate limiter sees one IP, usually the proxy | Set `ASTRAEUS_API_FORWARDED_ALLOW_IPS` to the proxy address. Confirm `ProxyHeadersMiddleware` is outermost (`AD-3`). |
+| Public docs paths blocked or too open | `public_paths` match on a slash boundary | Check `AuthSettings.public_paths` |
 
-**Diagnosis:**
-```bash
-# Check container status
-make ps
+## Routing
 
-# Check logs for failing container
-docker compose logs postgres --tail=20
-docker compose logs api --tail=20
-```
+| Symptom | Cause | Fix |
+|---------|-------|-----|
+| `404` from the API for `/api/v1/...` | FastAPI routes are unprefixed; Caddy must strip `/api/v1/*` with `handle_path` (`AD-4`) | The current `Caddyfile` does not. Fixed in E05. |
+| NextAuth sign-in loops or returns API errors | `/api/auth/*` is routed to the API instead of `web:3000` | The current `Caddyfile` routes all `/api/*` to the API. Fixed in E05. |
+| Browser calls `localhost:8000` and fails with CORS | Frontend bypasses the proxy | All browser calls must use `/api/proxy/*` |
+| Chart errors such as `addCandlestickSeries is not a function` | `lightweight-charts` v5 removed it | Use `chart.addSeries(...)` |
 
-**Common Causes:**
+## Market Data
 
-| Cause | Solution |
-|-------|----------|
-| Port 5432 already in use | Stop local PostgreSQL: `sudo systemctl stop postgresql` |
-| Port 6379 already in use | Stop local Redis: `sudo systemctl stop redis` |
-| Port 3000 already in use | Grafana conflict — stop other service on 3000 |
-| Docker not running | Start Docker Desktop |
-| Out of disk space | `docker system prune -f` |
-| Out of memory | Increase Docker memory limit to 8GB+ |
+| Symptom | Cause | Fix |
+|---------|-------|-----|
+| Empty bars or an incomplete range | Yahoo Finance rate limit, ticker change, or upstream outage | Retry with fewer symbols or later. Check `GET /md/runs` and `/md/dlq`. |
+| Data Health shows gaps | Missing sessions per the exchange calendar | Re-run the backfill for the range, then re-check `/md/gaps` |
+| Prices look wrong around splits or dividends | `adjustments.py` uses arithmetic dividend subtraction and leaves `vwap` unadjusted until E02 | Known defect `(Planned — E02)` |
+| Features return nothing | Retrieval resolves feature table names incorrectly until E02 | Known defect `(Planned — E02)` |
+| `/data-health` page error | Response shape drifted from the page's types | Check the API response and regenerate types with `npm run generate:api` |
+| Rows missing for an `as_of` | `knowledge_ts` after `as_of` is excluded by design (`INV-2`) | Query a later `as_of` |
 
-### Database Connection Errors
+## Solver `(Planned — E03)`
 
-**Symptom:** API returns 503, logs show "connection refused"
+| Status | Meaning | Fix |
+|--------|---------|-----|
+| `infeasible` | Constraints conflict | Relax `turnover`, `box`, `tracking_error`, `concentration`, `sector`, `beta`, `liquidity`, or `factor_neutral` one at a time. No fallback weights are returned (`INV-5`). |
+| `unbounded` | No bound on the objective | Add a budget or `box` constraint |
+| `solver_error` | Numerical failure or the 3 s solver limit | Try another open-source solver (`CLARABEL`, `HIGHS`, `SCS`), scale inputs, or reduce constraints. The outer timeout is 8 s (`AD-7`). |
+| Covariance not positive semidefinite | Short history or collinear assets | Use the `ledoit_wolf` covariance estimator |
+| Very large VaR or CVaR values | Percent-versus-fraction scale mismatch | Known defect fixed in E03; verify against the fixtures |
 
-**Diagnosis:**
-```bash
-# Is Postgres healthy?
-docker ps | grep postgres
-# Should show "(healthy)"
+## Build
 
-# Can we connect?
-docker exec -it astraeus-postgres-1 psql -U astraeus -d astraeus -c "SELECT 1"
-```
+| Symptom | Cause | Fix |
+|---------|-------|-----|
+| `pytest`, `ruff`, or `mypy` not found | Not on the global path | Prefix with `uv run` |
+| Wrong Python | Not 3.14.7 | `uv python install 3.14.7`; `uv sync` |
+| Docker build segfaults or fails on the Python 3.14 image | The Dockerfiles pin `uv:0.6.0` | Upgrade to `0.12.17` (E01 Story 3) |
+| API image is several GB | `apps/api` still depends on RAG and agent packages, which pull CUDA `torch` | E01 Story 3 (`OKR-6`) |
+| `npm ci` peer-dependency errors | Peer conflicts | `npm ci --legacy-peer-deps` (see `.npmrc`) |
+| `npm test` fails with a missing `vite` | Old checkout before ADR-0001 | Pull `main`; `vite` `^7` is now a dev dependency |
+| `npm run lint` crashes on a TypeScript version error | TypeScript 7 | ADR-0001 pins `^5.9.3` |
+| `make test` passes but CI fails or vice versa | `make test` runs only unit-marked tests | Run `uv run pytest` |
 
-**Solutions:**
-1. Wait for Postgres to finish starting (check health status)
-2. Run migrations manually: `make migrate`
-3. Check `.env` has correct `ASTRAEUS_DB_*` values
-4. Nuclear: `make clean && make dev`
+## Pruned / Non-Goals
 
-### Migration Failures
-
-**Symptom:** API container exits on startup with migration error
-
-**Diagnosis:**
-```bash
-docker compose logs api | grep -i "alembic\|migration\|error"
-```
-
-**Solutions:**
-1. Check current revision: `cd libs/db && uv run alembic current`
-2. Check for conflicts: `cd libs/db && uv run alembic heads`
-3. If stuck, stamp current: `cd libs/db && uv run alembic stamp head`
-4. If corrupted, reset: `make clean && make dev`
-
-### Rate Limiting Issues
-
-**Symptom:** Requests returning 429 unexpectedly
-
-**Diagnosis:**
-```bash
-# Check rate limit headers in response
-curl -v http://localhost:8000/api/some-endpoint
-
-# Check Redis rate limit keys
-docker exec astraeus-redis-1 redis-cli KEYS "ratelimit:*"
-```
-
-**Solutions:**
-1. Increase limits via env vars (e.g., `ASTRAEUS_RATE_LIMIT_GLOBAL=600`)
-2. Clear rate limit state: `docker exec astraeus-redis-1 redis-cli FLUSHDB`
-3. Check if client IP detection is correct (proxy headers)
-
-### Outbox Relay Not Publishing
-
-**Symptom:** Events stuck in outbox table (published_at IS NULL)
-
-**Diagnosis:**
-```bash
-# Check outbox backlog
-docker exec astraeus-postgres-1 psql -U astraeus -d astraeus \
-  -c "SELECT count(*) FROM outbox WHERE published_at IS NULL"
-
-# Check worker logs
-docker compose logs workers | grep "outbox"
-```
-
-**Solutions:**
-1. Check Redis connectivity from workers container
-2. Restart workers: `docker compose restart workers`
-3. If Redis is down, events accumulate safely in outbox (at-least-once)
-
-### Streaming Worker Disconnects
-
-**Symptom:** No live market data, logs show "streaming_task_failed"
-
-**Diagnosis:**
-```bash
-docker compose logs workers | grep "streaming"
-```
-
-**Solutions:**
-1. Check Alpaca API credentials in `.env`
-2. Check Alpaca service status (external)
-3. Worker auto-restarts with 10s backoff — check if it's reconnecting
-4. If credentials expired, update and restart workers
-
-### MinIO Bucket Missing
-
-**Symptom:** Document upload fails, "bucket not found"
-
-**Solution:**
-```bash
-# Re-run bucket initialization
-docker compose --profile init run --rm minio-init
-```
-
-### Pre-commit Hooks Failing
-
-**Symptom:** `git commit` rejected by hooks
-
-**Solutions:**
-```bash
-# Fix formatting
-make fmt
-
-# Check what's failing
-uv run pre-commit run --all-files
-
-# Skip hooks temporarily (not recommended)
-git commit --no-verify -m "message"
-
-# Reinstall hooks
-make precommit-install
-```
-
-### Type Check Errors (mypy)
-
-**Symptom:** `make typecheck` fails
-
-**Solutions:**
-1. Check the specific error and file
-2. Ensure all packages are synced: `uv sync --all-packages`
-3. Some libs have relaxed mypy settings (see `pyproject.toml` overrides)
-4. Add type stubs if missing: `uv add --dev types-package-name`
-
-### Frontend Build Failures
-
-**Symptom:** `npm run build` fails in `apps/web`
-
-**Solutions:**
-```bash
-cd apps/web
-rm -rf node_modules .next
-npm install
-npm run build
-```
-
-### Out of Memory (Docker)
-
-**Symptom:** Containers killed (OOMKilled), system sluggish
-
-**Solutions:**
-1. Increase Docker Desktop memory (Settings → Resources → 8GB+)
-2. Stop non-essential services:
-   ```bash
-   docker compose stop grafana prometheus jaeger mlflow jupyterlab
-   ```
-3. Check which container uses most memory: `docker stats`
-
-### WSL 2 Performance Issues (Windows)
-
-**Symptom:** Everything is slow on Windows
-
-**Solutions:**
-1. Ensure repo is cloned inside WSL filesystem (`~/Astraeus`), NOT on `/mnt/c/`
-2. Add to `%USERPROFILE%\.wslconfig`:
-   ```ini
-   [wsl2]
-   memory=8GB
-   ```
-3. Restart WSL: `wsl --shutdown`
-
----
-
-## Diagnostic Commands
-
-```bash
-# Container status
-make ps
-
-# Service logs (all)
-make logs
-
-# Database connectivity
-docker exec astraeus-postgres-1 pg_isready -U astraeus
-
-# Redis connectivity
-docker exec astraeus-redis-1 redis-cli ping
-
-# API health
-curl http://localhost:8000/healthz
-curl http://localhost:8000/readyz
-
-# Check disk usage
-docker system df
-
-# Check resource usage
-docker stats --no-stream
-
-# Database table sizes
-docker exec astraeus-postgres-1 psql -U astraeus -d astraeus \
-  -c "SELECT relname, pg_size_pretty(pg_total_relation_size(relid)) FROM pg_catalog.pg_statio_user_tables ORDER BY pg_total_relation_size(relid) DESC LIMIT 10;"
-```
+Troubleshooting for the cache service, object store, GPU or CUDA setups, NLP models, vector search, and message streams is `[Pruned / Removed]`. If you hit one of those on `main`, the module involved is scheduled for deletion; see [system-components.md](system-components.md).
