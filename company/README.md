@@ -25,3 +25,5 @@ It holds fundraising and personal detail. Whether it goes in version control is 
 ## Where this project differs
 
 When the project's AGENTS.md says where people, decisions or originals go, its rules win. Note each difference here.
+
+- `company/decisions/` holds product, scope, and business decisions. Technical decisions that change a top-level dependency, naming convention, error/logging schema, or top-level directory also require an ADR under `docs/adr/NNNN-*.md` (enforced by `.github/workflows/adr-check.yml`).
