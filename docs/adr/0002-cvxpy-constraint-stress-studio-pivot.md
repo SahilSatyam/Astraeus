@@ -8,7 +8,7 @@
 Astraeus began as an "AI-powered quantitative research, multi-agent copilot, and trading platform". Three inputs changed that:
 
 1. **Scope decision.** On 2026-12-05 the founder made the project strictly analysis-only (`company/decisions/2026-12-05-analysis-only-scope.md`). Order execution, brokers, OMS, and reconciliation loops are out.
-2. **Competitive research.** `_bmad-output/initiative-astraeus-v1/research-solo-quant-workbench-niche/research-solo-quant-workbench-niche.md` falsified the general self-hosted FastAPI + Next.js workbench thesis. Notebooks, marimo, and DuckDB/Parquet serve code-first quants. Free browser tools serve click-first allocators. OpenBB's commercial arm wound down in August 2026. The only surviving wedge is private, local-first portfolio risk with interactive `cvxpy` constraint diagnostics, plus its value as an engineering showcase.
+2. **Competitive research.** `research-solo-quant-workbench-niche.md` (removed historical planning doc) falsified the general self-hosted FastAPI + Next.js workbench thesis. Notebooks, marimo, and DuckDB/Parquet serve code-first quants. Free browser tools serve click-first allocators. OpenBB's commercial arm wound down in August 2026. The only surviving wedge is private, local-first portfolio risk with interactive `cvxpy` constraint diagnostics, plus its value as an engineering showcase.
 3. **Code audit.** `docs/strategic-evolution-baseline.md` recorded that most multi-agent, RAG, NLP, streaming, and recommender modules had zero production call sites, and that CI ran 238 of 940 tests.
 
 The PRD (`prd-astraeus-v1.md`) and architecture spine (`arch-spine-astraeus-v1.md`) already encode this direction. This ADR records it as a repository decision so that documentation, dependencies, and infrastructure can be aligned to it.
@@ -48,7 +48,7 @@ The PRD (`prd-astraeus-v1.md`) and architecture spine (`arch-spine-astraeus-v1.m
 ## References
 
 - `company/decisions/2026-12-05-analysis-only-scope.md`
-- `_bmad-output/initiative-astraeus-v1/prd-astraeus-v1/prd-astraeus-v1.md`
-- `_bmad-output/initiative-astraeus-v1/arch-spine-astraeus-v1/arch-spine-astraeus-v1.md`
-- `_bmad-output/initiative-astraeus-v1/research-solo-quant-workbench-niche/research-solo-quant-workbench-niche.md`
+- `prd-astraeus-v1.md` (removed; summarized in `docs/architecture-overview.md`)
+- `arch-spine-astraeus-v1.md` (removed; summarized in `docs/architecture-overview.md`)
+- `research-solo-quant-workbench-niche.md` (removed)
 - `docs/adr/0001-web-tooling-and-jose-jwt.md`

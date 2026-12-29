@@ -9,8 +9,7 @@ A **Local-First Interactive `cvxpy` Constraint & Portfolio Stress-Test Studio**.
 Read these first, in order:
 
 1. [ADR-0002](adr/0002-cvxpy-constraint-stress-studio-pivot.md) for the decision and scope.
-2. [architecture-overview.md](architecture-overview.md) for topology and epic status.
-3. `_bmad-output/initiative-astraeus-v1/arch-spine-astraeus-v1/arch-spine-astraeus-v1.md` for the binding rules (`AD-1`..`AD-7`, `INV-1`..`INV-7`).
+2. [architecture-overview.md](architecture-overview.md) for topology, epic status, and binding rules (`AD-1`..`AD-7`, `INV-1`..`INV-7`).
 
 ## Milestone Status
 
@@ -65,7 +64,6 @@ Then open the web app, sign in, and open **Data Health**. The API is at `http://
 | `libs/marketdata`, `libs/universe`, `libs/features` | Point-in-time data |
 | `libs/{config,auth,contracts,domain,db,observability}` | Shared platform code |
 | `infra/docker/` | Compose files, Caddy, Postgres init, dashboards |
-| `_bmad-output/initiative-astraeus-v1/` | PRD, architecture spine, research, epics |
 | `docs/` | This documentation. `docs/archive/` holds retired documents. |
 | `company/decisions/` | Founder decisions, including the analysis-only scope |
 

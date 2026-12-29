@@ -12,7 +12,7 @@ Competitive research (`research-solo-quant-workbench-niche.md`) found that a gen
 
 ### Success measures (proposed, not confirmed)
 
-`OKR-1`..`OKR-6` in `_bmad-output/initiative-astraeus-v1/initiative-astraeus-v1.md`: cold start in 5 minutes or less, solve plus render in 5 seconds or less, zero unauthenticated non-health routes, full CI, 1e-6 math parity, core image of 800 MB or less. The founder has not confirmed these bands.
+`OKR-1`..`OKR-6`: cold start in 5 minutes or less, solve plus render in 5 seconds or less, zero unauthenticated non-health routes, full CI, 1e-6 math parity, core image of 800 MB or less. The founder has not confirmed these bands.
 
 ## Where Things Stand
 
@@ -54,8 +54,8 @@ flowchart LR
 | Analysis-only scope | `company/decisions/2026-12-05-analysis-only-scope.md` |
 | Pivot and epic order | [ADR-0002](adr/0002-cvxpy-constraint-stress-studio-pivot.md) |
 | Web tooling pins and direct `jose` dependency | [ADR-0001](adr/0001-web-tooling-and-jose-jwt.md) |
-| Architecture decisions and invariants | `_bmad-output/initiative-astraeus-v1/arch-spine-astraeus-v1/arch-spine-astraeus-v1.md` |
-| Requirements and open questions | `_bmad-output/initiative-astraeus-v1/prd-astraeus-v1/prd-astraeus-v1.md` |
+| Architecture decisions and invariants | [architecture-overview.md](architecture-overview.md) (originally `arch-spine-astraeus-v1.md`, removed) |
+| Requirements and open questions | [architecture-overview.md](architecture-overview.md) and Open Questions below (originally `prd-astraeus-v1.md`, removed) |
 | Original defect audit (historical) | [strategic-evolution-baseline.md](strategic-evolution-baseline.md) |
 
 ## Open Questions

@@ -1,9 +1,6 @@
-<!-- bmad:context -->
-<!-- Verified 2026-12-05 against f18e98a. Managed by bmad-project-context; edits inside this block are replaced on refresh. Keep anything you want preserved outside the markers. -->
-
 ## Astraeus
 
-Local-first quantitative research and portfolio risk workbench (`apps/api` FastAPI, `apps/workers` batch CLI, `apps/web` Next.js 16 + Tailwind 4, and 19 `libs/*` packages on PostgreSQL 16 + TimescaleDB). Python 3.14 (`uv` workspace) and TypeScript/React. Planning, PRD, architecture spine, and epics live in `_bmad-output/initiative-astraeus-v1/`; architecture and ops guides live in `docs/`.
+Local-first quantitative research and portfolio risk workbench (`apps/api` FastAPI, `apps/workers` batch CLI, `apps/web` Next.js 16 + Tailwind 4, and 19 `libs/*` packages on PostgreSQL 16 + TimescaleDB). Python 3.14 (`uv` workspace) and TypeScript/React. Architecture and ops guides live in `docs/`.
 
 ## Policy
 
@@ -16,8 +13,8 @@ Local-first quantitative research and portfolio risk workbench (`apps/api` FastA
 
 - API service: `apps/api/astraeus_api/`; batch jobs: `apps/workers/`; Next.js app and BFF proxy: `apps/web/src/`.
 - Pure domain types: `libs/domain/`; shared Pydantic DTOs: `libs/contracts/`; settings: `libs/config/`; async DB engine and migrations: `libs/db/`; `cvxpy` portfolio/risk engine: `libs/portfolio/`.
-- Before changing API routes, auth, DB boundaries, or cross-epic seams, read `_bmad-output/initiative-astraeus-v1/arch-spine-astraeus-v1/arch-spine-astraeus-v1.md`.
-- Before pruning or wiring modules, check `AD-1` in `arch-spine-astraeus-v1.md` rather than extending `libs/recommender`, `libs/agent_runtime`, `libs/ensemble`, or placeholder web shells slated for removal in Epic 1.
+- Before changing API routes, auth, DB boundaries, or cross-epic seams, read `docs/architecture-overview.md` and `docs/adr/0002-cvxpy-constraint-stress-studio-pivot.md`.
+- Before pruning or wiring modules, check `AD-1` in `docs/architecture-overview.md` rather than extending `libs/recommender`, `libs/agent_runtime`, `libs/ensemble`, or placeholder web shells slated for removal in Epic 1.
 
 ## Running and verifying
 
@@ -41,5 +38,3 @@ Local-first quantitative research and portfolio risk workbench (`apps/api` FastA
 - Never place `datetime`, `date`, or `Decimal` inside `if TYPE_CHECKING:` in `libs/contracts/` — Pydantic v2 runtime validation and OpenAPI codegen fail without unconditional module-level imports.
 - Register `ProxyHeadersMiddleware` last in `apps/api/` (Starlette LIFO order) so `RateLimitMiddleware` reads forwarded client IPs instead of Caddy's IP.
 - In `apps/web/`: `lightweight-charts` is `^5.3.0` — call `chart.addSeries(...)`, not removed v4 `addCandlestickSeries` or `addHistogramSeries`.
-
-<!-- /bmad:context -->
