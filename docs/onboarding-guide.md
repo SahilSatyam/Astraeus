@@ -4,112 +4,76 @@ Status tags are defined in [architecture-overview.md](architecture-overview.md).
 
 ## What Astraeus Is
 
-A **Local-First Interactive `cvxpy` Constraint & Portfolio Stress-Test Studio**. You import private holdings, change constraints, and see exactly why a convex optimization is feasible or not, how the portfolio behaves under historical crisis scenarios, and what risk and attribution it carries. It is strictly analysis-only: no orders, no brokers, no live or paper trading (`INV-1`).
+A strictly analysis-only **Quantitative Research, GPU Hybrid RAG/NLP & Multi-Agent Workbench** built as a flagship resume and engineering showcase ([ADR-0003](adr/0003-full-suite-quant-rag-langgraph-gpu.md)).
 
-Read these first, in order:
+1. **Classical Quantitative Finance (Full Suite):** PIT market data, `cvxpy` portfolio optimization & shadow-price diagnostics, VaR/CVaR & crisis stress tests, Brinson-Fachler + FF5+MOM attribution, cost-honest backtesting (walk-forward / purged CV, corrected PSR/DSR), and chronological HMM regime detection.
+2. **GPU-Accelerated NLP & Bitemporal Hybrid RAG:** Real SEC EDGAR filings (`knowledge_ts` = acceptance date), **RTX 4050 (6 GB VRAM)** FP16 FinBERT + `bge-base-en-v1.5` + `bge-reranker-base`, BM25 + `pgvector` HNSW hybrid retrieval with RRF, and committed evals.
+3. **Bounded Multi-Agent Orchestration (`LangGraph`):** PostgreSQL-checkpointed (`PostgresSaver`) graphs calling deterministic quant + RAG tools with step/cost caps, `<untrusted_data>` sandboxing, citation verification (`INV-8`), and UI step traces.
 
-1. [ADR-0002](adr/0002-cvxpy-constraint-stress-studio-pivot.md) for the decision and scope.
-2. [architecture-overview.md](architecture-overview.md) for topology, epic status, and binding rules (`AD-1`..`AD-7`, `INV-1`..`INV-7`).
+Read first, in order:
+1. [ADR-0003](adr/0003-full-suite-quant-rag-langgraph-gpu.md) — active architecture, RTX 4050 VRAM budget, Python `3.13`, LangGraph, `INV-1`..`INV-9`.
+2. [architecture-overview.md](architecture-overview.md) — milestone status (`M0`–`M5`), topology, and binding decisions (`AD-1`..`AD-10`).
 
-## Milestone Status
+## Prerequisites
 
-| Epic | What it delivers | State |
-|------|------------------|-------|
-| E01 | Security, contracts, pruning, truthful CI | Stories 1 and 2 merged; Story 3 (pruning, image diet, CI gate) not done |
-| E02 | Zero-key PIT market data and universe | Not started |
-| E03 | Portfolio and `cvxpy` risk studio | Not started. `libs/portfolio` exists as a tested library with no API routes. |
-| E05 | Single-command ops and `READ_ONLY_DEMO` | Demo guard middleware live; compose, Caddy, backup work not started |
-| E04 | Backtest and regime lab | `[Deferred]` post-v1 |
+| Tool | Current on `main` | Target (`ADR-0003`, M0) |
+|---|---|---|
+| Python (`uv` managed) | `3.14.7` (`.python-version`) | **`3.13`** (`AD-10`) |
+| `uv` | `0.12.17` | `0.12.17` |
+| Docker Desktop / Engine | Current | Current (+ NVIDIA Container Toolkit for `--profile gpu`) |
+| GPU (optional for CI/UI) | — | **NVIDIA RTX 4050 (6 GB VRAM)** for `gpu-worker` & optional `ollama` |
+| Node.js | 20+ | 20+ |
 
-Build order: E01 → E02 → E03 → E05.
+Always run Python tools through `uv run` — `pytest`, `ruff`, and `mypy` are not on global `PATH`.
 
-## Zero-Key Local Setup
-
-Target: 5 minutes or less from clone to a seeded Data Health view (`OKR-1`). Today this takes a few manual steps because auto-seed is `(Planned — E02)`.
-
-### Prerequisites
-
-| Tool | Version |
-|------|---------|
-| Python | 3.14.7 (`.python-version`), managed by `uv` |
-| `uv` | 0.12.17 |
-| Docker Desktop (or Engine) | Current |
-| Node.js | 20 or newer, for `apps/web` |
-| `make` | Any |
-
-Python tools are not on the global path. Always run them through `uv run`.
-
-### Steps
+## Local Setup (Works Today for Core Dev)
 
 ```bash
 git clone <repo> && cd Astraeus
-make bootstrap                      # copies .env, runs uv sync, installs pre-commit
-make dev                            # builds api and workers images, starts infrastructure, smoke test
-make backfill SYMBOLS=SPY,AAPL,MSFT START=2024-01-01 END=2024-12-31   # zero-key Yahoo seed
+make bootstrap
+make dev
+make backfill SYMBOLS=SPY,AAPL,MSFT START=2024-01-01 END=2024-12-31
 cd apps/web && npm ci --legacy-peer-deps && npm run dev
 ```
 
-Then open the web app, sign in, and open **Data Health**. The API is at `http://localhost:8000` (`/docs` for OpenAPI). The web app does not call it directly; it uses `/api/proxy/*`.
-
-`make dev` currently also starts legacy services that v1 removes. That is expected until E01 Story 3 and E05.
+*(Note: until M0 completes, `make dev` still boots legacy compose services and pins Python `3.14.7`.)*
 
 ## Repository Map
 
 | Path | Contents |
-|------|----------|
-| `apps/api/astraeus_api/` | FastAPI app, middleware, routes |
-| `apps/web/src/app/` | Next.js routes and the BFF proxy |
-| `apps/workers/astraeus_workers/` | Batch jobs (to become the one-shot seed) |
-| `libs/portfolio/astraeus_portfolio/` | The core engine: optimizers, constraints, stress, risk, attribution, reporting |
-| `libs/marketdata`, `libs/universe`, `libs/features` | Point-in-time data |
-| `libs/{config,auth,contracts,domain,db,observability}` | Shared platform code |
-| `infra/docker/` | Compose files, Caddy, Postgres init, dashboards |
-| `docs/` | This documentation. `docs/archive/` holds retired documents. |
-| `company/decisions/` | Founder decisions, including the analysis-only scope |
-
-Modules slated for removal (`agent_runtime`, `recommender`, `ensemble`, `rag`, `nlp`, `altdata`, `entities`) and frozen modules (`strategy`, `regime`) are listed in [system-components.md](system-components.md). Do not build on them.
+|---|---|
+| `apps/api/astraeus_api/` | FastAPI HTTP service (target: slim CPU-only, `<= 800 MB`) |
+| `apps/web/src/app/` | Next.js 16 UI + HS256 BFF proxy (`/api/proxy/*`) |
+| `apps/workers/` | CPU market-data seed / backfill workers (GPU profile added in M3) |
+| `libs/{marketdata,universe,features,portfolio,strategy,regime,ensemble}/` | **Pillar 1:** Classical quant (full suite) |
+| `libs/{entities,altdata,nlp,rag}/` | **Pillar 2:** GPU NLP & bitemporal hybrid RAG |
+| `libs/agent_runtime/` | **Pillar 3:** LangGraph multi-agent orchestration `(rebuild in M4)` |
+| `libs/{config,auth,contracts,domain,db,observability}/` | Shared platform libraries |
+| `libs/recommender/` | `[Pruned / Removed]` — delete in M0 (`INV-1`) |
+| `company/` | Project intent, showcase goals, dated decisions |
+| `docs/` | Architecture, ADRs, ops, and guides (`docs/archive/` holds retired docs) |
 
 ## Verification Suite
 
-Run before opening a PR:
-
 ```bash
-uv run ruff check .
-uv run ruff format --check .
+uv run ruff check . && uv run ruff format --check .
 uv run mypy apps libs
 uv run python scripts/import_audit.py
 uv run python scripts/env-lint.py
-uv run pytest                       # full suite; `make test` runs only the unit-marked subset
+uv run pytest                        # full suite; `make test` only runs `-m unit`
 ```
 
-Integration tests need Postgres/TimescaleDB running: `uv run pytest -m integration`.
+Integration tests (requires `timescale/timescaledb-ha:pg16`): `uv run pytest -m integration`.
+Web (from `apps/web/`): `npm ci --legacy-peer-deps && npm test && npm run lint && ./node_modules/.bin/tsc --noEmit --incremental false && npm run build`.
 
-Web (from `apps/web/`):
+## Key Conventions
 
-```bash
-npm ci --legacy-peer-deps
-npm test                            # vitest
-npm run lint                        # eslint
-./node_modules/.bin/tsc --noEmit --incremental false
-npm run build                       # next build
-npm run test:e2e                    # Playwright
-```
-
-CI today runs `ruff`, `mypy`, `pytest -m unit`, an integration job, `import_audit.py`, and `env-lint.py`. It does not run the full Python suite or any web checks yet (E01 Story 3).
-
-## Conventions to Know
-
-- **Branches and commits:** feature branch off `main`, squash merge, Conventional Commits (`feat`, `fix`, `chore`, `refactor`, `docs`, `test`, `ci`, `infra`), subject under 70 characters.
-- **ADR required** before changing a top-level dependency, naming convention, error or logging schema, or top-level directory (`.github/workflows/adr-check.yml`).
-- **Environment enum:** `local`, `ci`, `staging`, `prod`. Never `production`.
-- **Routes are unprefixed** (`/md`, `/features`, `/portfolio`). Caddy strips `/api/v1/*`.
-- **Browser API calls** go through `/api/proxy/*` only.
-- **Run Alembic from `libs/db/`.**
-- **Never** place `datetime`, `date`, or `Decimal` under `if TYPE_CHECKING:` in `libs/contracts` (`AD-6`).
-- **Raw solver status** is surfaced, never replaced with fallback weights (`INV-5`).
-- **Point in time:** pair `event_ts` with `knowledge_ts` and exclude `knowledge_ts > as_of` (`INV-2`).
-- Add every new `libs/config` setting to `.env.example`.
-
-## Pruned / Non-Goals
-
-Order execution, multi-agent workflows, NLP and RAG, streaming, and the cache and object-store services are `[Pruned / Removed]`. Do not propose them in new work without a new ADR.
+- Branch off `main`, squash merge, Conventional Commits (`<type>: <subject>` under 70 chars).
+- Write an ADR (`docs/adr/NNNN-*.md` with `**Status**: ...`) before changing top-level deps, naming, error/logging schemas, or top-level dirs.
+- Valid `ASTRAEUS_ENV` values: `local`, `ci`, `staging`, `prod` — never `production`.
+- Mount FastAPI routers unprefixed; browser calls go through `/api/proxy/*` only.
+- Run Alembic from `libs/db/`, never repo root.
+- Never put `datetime`, `date`, or `Decimal` inside `if TYPE_CHECKING:` in `libs/contracts/` (`AD-6`).
+- Pair `event_ts` and `knowledge_ts` (`UTC TIMESTAMPTZ`) across **both** market/feature rows and filings (`INV-2`).
+- Surface raw `cvxpy` solver status with no fallback weights (`INV-5`).
+- Zero LLM-fabricated math (`INV-8`), zero stub tools or fake benchmarks (`INV-9`).

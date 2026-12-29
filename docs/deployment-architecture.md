@@ -1,80 +1,68 @@
 # Deployment Architecture
 
-Status tags are defined in [architecture-overview.md](architecture-overview.md). Target topology follows `AD-2`, `AD-3`, `AD-4`, and `AD-5`. Today's files differ from the target; the gap is listed explicitly.
+Status tags are defined in [architecture-overview.md](architecture-overview.md). Target topology follows [ADR-0003](adr/0003-full-suite-quant-rag-langgraph-gpu.md) (`AD-2`, `AD-4`, `AD-5`, `AD-9`, `AD-10`).
 
-## Target v1 Topology `(Planned — E05)`
+## Target Topology
 
-A single host runs Docker Compose with these services:
+### Core CPU Stack (CI, Laptop, and VPS `READ_ONLY_DEMO`)
 
-| Service | Image or build | Role |
-|---------|----------------|------|
-| `postgres` | `timescale/timescaledb:2.15.0-pg16` | Only stateful service |
-| `api` | `apps/api/Dockerfile` | FastAPI. Applies `alembic upgrade head` on start. |
-| `web` | `apps/web/Dockerfile` | Next.js 16 and BFF proxy |
-| `workers` | `apps/workers/Dockerfile` | **One-shot** zero-key Yahoo Finance seed job, then exits |
-| `caddy` | `caddy:2-alpine` | `prod` only. TLS and routing. |
+| Service | Image / Build | Role |
+|---|---|---|
+| `postgres` | **`timescale/timescaledb-ha:pg16`** | Single stateful datastore (TimescaleDB + `pgvector` + LangGraph checkpoints) |
+| `api` | `apps/api/Dockerfile` (`python:3.13-slim`, CPU-only) | FastAPI HTTP service; `<= 800 MB`; runs `alembic upgrade head` on start in prod `(M5)` |
+| `web` | `apps/web/Dockerfile` | Next.js 16 UI + HS256 BFF proxy |
+| `workers` | `apps/workers/Dockerfile` | Market data seed / scheduled backfill |
+| `caddy` | `caddy:2-alpine` | `prod` only; TLS + routing |
 
-Rate limiting is in process (`InMemoryRateLimiter`). There is no cache, queue, or object store.
+### Optional Local GPU & LLM Profiles (RTX 4050 6 GB Workstation)
+
+| Profile | Service | Role |
+|---|---|---|
+| `--profile gpu` | `gpu-worker` (Python `3.13` + CUDA PyTorch) | Batch SEC EDGAR/news NLP: FinBERT, `bge-base-en-v1.5`, `bge-reranker-base` (FP16) |
+| `--profile local-llm` | `ollama` | Optional local 3B–4B `Q4_K_M` synthesis LLM (`ASTRAEUS_LLM_PROVIDER=ollama`) |
+| `--profile obs` | `prometheus`, `grafana`, `jaeger` | Optional observability dashboards & tracing |
+
+There is **no Redis, MinIO, Celery, Kubernetes, or Kafka/Redpanda** in core (`AD-2`).
 
 ```mermaid
 flowchart TD
-    Internet["Internet"] -->|"443"| Caddy["caddy"]
+    Internet["Reviewer / User"] -->|"443"| Caddy["caddy"]
     Caddy -->|"/api/auth/* and /"| Web["web:3000"]
-    Caddy -->|"handle_path /api/v1/* (prefix stripped)"| API["api:8000"]
-    Web -->|"API_URL, HS256 JWT"| API
-    API --> PG[("postgres:5432")]
-    Seed["workers: one-shot seed"] --> PG
+    Caddy -->|"handle_path /api/v1/*"| API["api:8000 (CPU-only, Py 3.13)"]
+    Web -->|"HS256 JWT <= 300 s"| API
+    API --> PG[("postgres: timescale/timescaledb-ha:pg16")]
+    Workers["workers: market data"] --> PG
+    GPUW["gpu-worker (profile: gpu)"] --> PG
+    API -.->|"optional profile: local-llm"| Ollama["ollama (3B-4B Q4_K_M)"]
 ```
 
-### Environments
+### Environments (`Environment` enum)
 
-| Env (`ASTRAEUS_ENV`) | Purpose | Auth |
-|----------------------|---------|------|
-| `local` | Laptop development | May be disabled with `ASTRAEUS_AUTH_ENABLED=false` |
-| `ci` | GitHub Actions | Enabled |
-| `staging` | Optional pre-production | Enabled |
-| `prod` | Single VPS | Enabled; startup refuses default secrets |
+Valid values: `local`, `ci`, `staging`, `prod` (`production` is **invalid**).
 
-The enum is `local`, `ci`, `staging`, `prod`. The value `production` is invalid.
+| `ASTRAEUS_ENV` | Purpose | Auth | LLM Provider Default |
+|---|---|---|---|
+| `local` | Developer workstation + RTX 4050 | Optional (`false` allowed) | `ollama` or cloud key |
+| `ci` | GitHub Actions (CPU-only) | Enabled | `replay` (deterministic fixtures) |
+| `staging` | Optional pre-prod | Enabled | `replay` or cloud key |
+| `prod` | Single VPS (`READ_ONLY_DEMO` showcase) | Enabled; refuses defaults | `replay` (no live LLM spend) |
 
-### Production configuration
+## Current Drift on `main` (`b759c16`)
 
-- Start with `docker compose -f infra/docker/compose.prod.yml --env-file .env.prod up -d`.
-- Set `ASTRAEUS_ENV=prod`, `ASTRAEUS_AUTH_ENABLED=true`, a strong `ASTRAEUS_AUTH_JWT_SECRET`, a matching `NEXTAUTH_SECRET`, and `ASTRAEUS_API_FORWARDED_ALLOW_IPS` set to the proxy address.
-- Optional: `ASTRAEUS_READ_ONLY_DEMO=true` for a public demo (`INV-7`).
-- Caddy routes `/api/auth/*` to `web:3000` and uses `handle_path /api/v1/*` to forward to `api:8000` without the prefix.
-- Only Caddy publishes ports (80 and 443).
-
-### Resource envelope
-
-Target host: 2–4 vCPU, 4–8 GB RAM, about $30–$50 per month. See [infrastructure-evaluation.md](infrastructure-evaluation.md).
-
-## Current State on `main` `[Current / Live]`
-
-| File | What it does today |
-|------|--------------------|
-| `infra/docker/compose.yml` | Infrastructure only: `postgres`, legacy cache and object-store services, `jaeger`, `prometheus`, `grafana` |
-| `infra/docker/compose.override.yml` | Adds `api` (runs `alembic upgrade head` then `uvicorn`) and `workers`, with `ASTRAEUS_ENV: local`. It also defines legacy service blocks (see Known Drift). There is no `web` service. Run the UI with `npm run dev` in `apps/web`. |
-| `infra/docker/compose.prod.yml` | `api`, `workers`, `web`, `postgres`, legacy cache and object-store services, `caddy` |
-| `infra/docker/caddy/Caddyfile` | `/*` to `web:3000`, `/api/*` and `/ws/*` to `api:8000`, with no prefix stripping |
-| `make dev` | Builds images, runs `up -d --wait`, runs an init profile, `scripts/verify-stack.sh` (the init step is the legacy object-store bootstrap) |
-| Other compose files | `compose.phase5.yml`, `compose.cloud-agent.yml` (pre-pivot; review for removal) |
-
-## Pruned / Non-Goals Still Present: Known Drift
-
-| Gap | Where | Fix |
-|-----|-------|-----|
-| `ASTRAEUS_ENV: production` is rejected by the `Environment` enum | `compose.prod.yml` (`api` and `workers`) | E05, change to `prod` |
-| No migration step | `compose.prod.yml` | E05, run `alembic upgrade head` on start |
-| `/api/auth/*` is captured by the `/api/*` rule and goes to the API | `Caddyfile` | E05, route to `web:3000` and use `handle_path` for `/api/v1/*` |
-| `workers` is a long-running container with a 4 GB limit | `compose.prod.yml`, `apps/workers` | E02 and E05, one-shot seed job |
-| Legacy services still defined: Redis, MinIO, MLflow, JupyterLab, plus `minio-init` and health dependencies on them | `compose.yml`, `compose.prod.yml` | E01 Story 3 and E05 (`AD-2`) |
-| `make dev` runs the legacy `minio-init` profile | `Makefile` | E05 |
-| Dockerfiles pin `uv:0.6.0`; no root `.dockerignore` | `apps/*/Dockerfile` | E01 Story 3 |
-| API image pulls CUDA `torch` through RAG and agent packages | `apps/api/pyproject.toml` | E01 Story 3 (`OKR-6`) |
-| `deploy.yml` depends on `build` and `check-secrets`, not on the CI jobs | `.github/workflows/deploy.yml` | E01 Story 3 (`INV-6`) |
+| Gap | Where | Target Fix |
+|---|---|---|
+| Python pinned to `3.14` instead of `3.13` | `.python-version`, `pyproject.toml`, `apps/*/pyproject.toml`, `libs/*/pyproject.toml`, `ci.yml` | **M0** (`AD-10`) |
+| Compose uses `timescale/timescaledb:2.15.0-pg16` (no `pgvector`) | `compose.yml`, `compose.prod.yml` | **M0** (`timescale/timescaledb-ha:pg16`) |
+| `apps/api` transitively pulls CUDA `torch` | `apps/api/pyproject.toml` | **M0** (`AD-9` CPU/GPU split) |
+| Legacy Redis, MinIO, MLflow, JupyterLab still defined | `compose.yml`, `compose.override.yml`, `compose.prod.yml` | **M0** (`AD-2`) |
+| Dockerfiles pin `uv:0.6.0`; no root `.dockerignore` | `apps/*/Dockerfile` | **M0** |
+| `.env.prod` missing from `.gitignore` | `.gitignore` | **M0** |
+| `ci.yml` runs `-m unit` (238/940) and 0 web checks; `deploy.yml` not gated | `.github/workflows/ci.yml`, `deploy.yml` | **M0** (`INV-6`) |
+| `compose.prod.yml` sets invalid `ASTRAEUS_ENV: production`, omits migrations | `infra/docker/compose.prod.yml` | **M5** |
+| `Caddyfile` captures `/api/auth/*` and omits `handle_path` stripping | `infra/docker/caddy/Caddyfile` | **M5** |
+| `scripts/backup-db.sh` creates unencrypted dumps | `scripts/backup-db.sh` | **M5** |
+| Pre-pivot compose files (`compose.phase5.yml`, `compose.cloud-agent.yml`) | `infra/docker/` | **M0** (review/consolidate into `gpu` profile) |
 
 ## Pruned / Non-Goals
 
-Redis, MinIO, MLflow, JupyterLab, Kubernetes, and separate worker fleets are not part of the v1 topology (`[Pruned / Removed]`). Jaeger, Prometheus, and Grafana are optional observability add-ons, not required services. See [observability.md](observability.md).
-
+Redis, MinIO, Celery, MLflow, JupyterLab, Kubernetes, Kafka/Redpanda, and multi-host microservice meshes are `[Pruned / Removed]`.

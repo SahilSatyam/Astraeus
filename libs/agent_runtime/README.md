@@ -1,105 +1,34 @@
-# Astraeus Agent Runtime — Phase 6
+# Astraeus Agent Runtime (`libs/agent_runtime`)
 
-Multi-agent orchestration layer producing cited, schema-valid research artifacts.
+> **Status (`main`):** Legacy custom orchestrator with known defects (ephemeral in-memory runs, stub tools, broken cost tracking). **Target (`Planned — M4`, [ADR-0003](../../docs/adr/0003-full-suite-quant-rag-langgraph-gpu.md)):** Rebuild cleanly on **LangGraph** + **`PostgresSaver`**.
 
-## North Star
+## North Star (`INV-1`, `INV-8`, `INV-9`)
 
-> Agents augment analysts. Agents never autonomously trade. No agent has order tools.
+- Strictly analysis-only — **zero** order submission, broker credentials, OMS, or buy/sell recommendation tools.
+- **Zero stub tools (`INV-9`):** every registered tool invokes real deterministic quant (`libs/portfolio`, `libs/strategy`, `libs/regime`) or PIT hybrid RAG (`libs/rag`) logic with tests.
+- **Zero LLM-fabricated math (`INV-8`):** every numeric figure cites a persisted deterministic tool-call ID; every text claim cites a retrieved `chunk_id` span. Missing evidence or infeasible `cvxpy` solves produce explicit `refused` outputs.
 
-## Architecture
+## Target LangGraph Topology (`AD-8`)
 
-```
-POST /agents/runs → WorkflowOrchestrator
-                        │
-                        ├─ Research Agent (search_news, fetch_filing)
-                        ├─ Sentiment Agent (get_sentiment_features, search_news)
-                        ├─ Strategy Agent (query_strategy_registry, get_strategy_signal)
-                        ├─ Risk Agent (run_risk_check, get_portfolio_state)
-                        ├─ Portfolio Agent (get_exposure_breakdown, get_optimizer_suggestion)
-                        ├─ Execution Agent (get_liquidity_metrics — advisory only)
-                        └─ Compliance Agent (lookup_restricted_list — final gate)
-                                │
-                                ▼
-                        Schema-valid output + run trace + cost ledger
-```
-
-## Workflows
-
-| Workflow | Agents | Use Case |
-|----------|--------|----------|
-| `trade_thesis` | Research → Sentiment → Strategy → Risk → Compliance | Full thesis for a ticker |
-| `daily_brief` | Research → Sentiment → Risk → Compliance | Daily market summary |
-| `portfolio_commentary` | Sentiment → Strategy → Risk → Portfolio → Compliance | Portfolio review |
-| `risk_drilldown` | Risk → Portfolio → Compliance | Deep risk analysis |
-
-## API Contract (for Phase 7 + Phase 9)
-
-```http
-POST /agents/runs
-{
-  "workflow": "trade_thesis",
-  "inputs": {"ticker": "AAPL", "lookback_days": 30, "focus": "services growth"},
-  "options": {"channel": "promoted", "max_cost_usd": 0.50, "timeout_s": 60}
-}
-→ 202 {"run_id": "...", "status_url": "/agents/runs/{run_id}"}
-
-GET /agents/runs/{run_id}
-→ {"run_id": "...", "status": "completed", "output": {...}, "cost_usd": 0.31, "duration_ms": 24210}
-
-GET /agents/runs/{run_id}/trace
-→ {"run_id": "...", "steps": [...], "total_cost_usd": 0.31}
+```mermaid
+flowchart TD
+    Q["Research Query + as_of + Holdings ID"] --> P["Planner Node"]
+    P --> QT["Quant Tool Node\n(portfolio, stress, VaR, backtest, regime)"]
+    P --> RT["RAG Evidence Tool Node\n(BM25 + pgvector HNSW + RRF + rerank)"]
+    QT -->|"persisted run_ids"| SYN["Synthesizer Node (LLMProvider)"]
+    RT -->|"<untrusted_data> XML chunks"| SYN
+    SYN --> VER{"Verifier Node (INV-8)"}
+    VER -->|"pass"| DONE["completed"]
+    VER -->|"uncited claim, retries left"| SYN
+    VER -->|"no evidence / infeasible / cap hit"| REF["refused / budget_exceeded"]
 ```
 
-## HITL Queue
+- **State & Checkpointing:** `langgraph-checkpoint-postgres` (`PostgresSaver`) stores every node edge in PostgreSQL (`thread_id` linked to `agent_runs`) — no Redis required, survives restarts, replayable in the UI.
+- **Provider Abstraction (`LLMProvider`):**
+  - `ollama` — optional local 3B–4B `Q4_K_M` model on RTX 4050 (6 GB VRAM, `--profile local-llm`)
+  - `openai` / `anthropic` — optional cloud API keys
+  - `replay` — deterministic fixture provider for GPU-free CI & `READ_ONLY_DEMO`
+- **Analytical HITL:** Optional LangGraph interrupt/resume for approving a research brief or constraint-relaxation proposal — never trade execution.
+- **Guardrails:** `<untrusted_data>` XML sandboxing, strict Pydantic tool-arg schemas, persisted per-node step/token/USD budget enforcement, and adversarial prompt-injection tests.
 
-Any agent can trigger HITL (risk breach, compliance flag, cost overrun).
-Items flow: `pending → claimed → approved | rejected | edited`.
-
-```http
-GET  /hitl/items?status=pending
-POST /hitl/items/{id}/claim    {"claimed_by": "<reviewer_uuid>"}
-POST /hitl/items/{id}/approve
-POST /hitl/items/{id}/reject?reason=...
-POST /hitl/items/{id}/edit     {"edited_output": {...}}
-```
-
-## Output Schema Versioning
-
-All outputs are Pydantic models with `schema_version` field. Breaking changes
-bump the version (v1 → v2). Phase 7 and Phase 9 declare which versions they accept.
-
-Key schemas: `ResearchOutput`, `SentimentNarrative`, `StrategyOutput`,
-`RiskAssessment`, `PortfolioCommentary`, `ComplianceResult`,
-`TradeThesisOutput`, `DailyBriefOutput`.
-
-## Guardrails
-
-1. **Input**: PII redaction + prompt-injection detection (regex + classifier)
-2. **Retrieval**: `<untrusted_data>` sandboxing — retrieved content never in system role
-3. **Output**: Schema validation, citation validation (high/medium confidence → ≥1 citation)
-
-## Prompt Registry
-
-Prompts versioned in `prompts/*.yaml`. Lifecycle: `draft → candidate → promoted → retired`.
-Promotion requires passing eval suite. Runtime resolves by channel (`promoted` default).
-
-## Cost Tracking
-
-Every LLM call recorded with input/output tokens, cache hits, and USD cost.
-Budget caps: per-run, per-agent, per-workflow. Circuit-break at 100% of cap.
-
-## Eval Suite
-
-- **Golden tasks**: 5 curated regression tests (AAPL thesis, TSLA sentiment, daily brief, etc.)
-- **Faithfulness**: Claim → citation grounding (≥90% entailed)
-- **Injection battery**: 50 adversarial inputs (≥95% detected)
-
-## Runbook
-
-**Queue stuck**: Check `/hitl/items?status=pending`. Expired items auto-resolve after 24h TTL.
-
-**Cost overrun**: Run terminates with `status=failed`, `error=Cost overrun: $X > $Y`.
-Check `agent_llm_cost_usd_total` metric. Adjust `max_cost_usd` in run options.
-
-**Model outage**: LLM client retries 2x with exponential backoff. On exhaustion,
-step fails and run terminates. No automatic fallback to different model tier.
+See [docs/architecture-overview.md](../../docs/architecture-overview.md), [docs/data-flow.md](../../docs/data-flow.md), and [docs/api-reference.md](../../docs/api-reference.md).

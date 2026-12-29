@@ -1,96 +1,88 @@
 # Technology Stack
 
-Versions below come from `pyproject.toml`, `apps/*/pyproject.toml`, `libs/*/pyproject.toml`, `apps/web/package.json`, and `infra/docker/*.yml` on `main`. "Declared" means the constraint in the manifest, not the resolved version in a lockfile. Status tags are defined in [architecture-overview.md](architecture-overview.md).
+Manifest versions verified against `main` (`b759c16`). Target changes from [ADR-0003](adr/0003-full-suite-quant-rag-langgraph-gpu.md) are marked `(Planned — M0..M4)`.
 
-## Runtime and Tooling
+## Runtime & Tooling
 
-| Item | Declared version | Notes |
-|------|------------------|-------|
-| Python | `>=3.14,<3.15` (`.python-version` is `3.14.7`) | uv workspace |
-| uv | `0.12.17` for local use | The Dockerfiles still pin `ghcr.io/astral-sh/uv:0.6.0`. Upgrade is in E01 Story 3. |
-| Node.js | 20 or newer | Web app only |
-| Container base | `python:3.14-slim` | `apps/api/Dockerfile` |
+| Item | Current on `main` | Target (`ADR-0003`) | Notes |
+|---|---|---|---|
+| Python | `>=3.14,<3.15` (`.python-version`: `3.14.7`) | **`>=3.13,<3.14`** `(Planned — M0)` | Pinned to 3.13 for stable CUDA PyTorch, spaCy, `sentence-transformers`, `hmmlearn`, and LangGraph wheels (`AD-10`). |
+| `uv` | `0.12.17` local / CI; `0.6.0` in Dockerfiles | `0.12.17` everywhere `(Planned — M0)` | Upgrade Dockerfiles in M0. |
+| Node.js | 20+ | 20+ | `apps/web` only |
+| Local GPU | — | **NVIDIA RTX 4050 (6 GB VRAM)** | Used by `gpu-worker` (FP16) & optional `ollama` profile (`AD-9`). |
+| API Container Base | `python:3.14-slim` | `python:3.13-slim` (CPU-only, `<= 800 MB`) | CUDA `torch` excluded from `apps/api`. |
 
-## Backend `[Current / Live]`
+## Pillar 1 — Classical Quantitative Finance
 
 | Package | Declared | Where | Purpose |
-|---------|----------|-------|---------|
-| `fastapi` | `>=0.115` | `apps/api` | HTTP framework |
-| `uvicorn[standard]` | `>=0.30` | `apps/api` | ASGI server, including `ProxyHeadersMiddleware` |
-| `orjson` | `>=3.10` | `apps/api` | JSON responses |
-| `httpx` | `>=0.27` | `apps/api`, `libs/marketdata` | HTTP client |
-| `prometheus-fastapi-instrumentator` | `>=7.0` | `apps/api` | `/metrics` |
-| `opentelemetry-*` (FastAPI, SQLAlchemy, asyncpg, httpx instrumentation) | `>=0.46b0` | `apps/api` | Tracing |
-| `sqlalchemy[asyncio]` | `>=2.0` | `libs/db`, `libs/portfolio` | ORM and async engine |
-| `alembic` | see `libs/db/pyproject.toml` | `libs/db` | Migrations |
-| `pydantic`, `pydantic-settings` | `>=2.7`, `>=2.3` | `libs/contracts`, `libs/config` | DTOs and `ASTRAEUS_*` settings |
-| `python-jose[cryptography]` | see `libs/auth/pyproject.toml` | `libs/auth` | HS256 JWT validation |
-| `structlog` | `>=24.1` | `libs/observability`, `libs/marketdata`, `libs/features` | JSON logs |
-| `opentelemetry-api`, `-sdk`, `-exporter-otlp` | `>=1.25` | `libs/observability` | Tracing SDK |
-| `prometheus-client` | `>=0.20` | `libs/observability` | Metrics |
-| `numpy` | `>=1.26` | `libs/portfolio` | Numerics |
-| `cvxpy` | `>=1.5` | `libs/portfolio` | Convex optimization |
-| `scipy` | `>=1.12` | `libs/portfolio` | Numerics |
-| `yfinance` | `>=0.2.40` | `libs/marketdata` | Zero-key default data source |
-| `exchange-calendars` | `>=4.5` | `libs/marketdata` | Session calendars for gap detection |
+|---|---|---|---|
+| `numpy`, `scipy`, `cvxpy` | `>=1.26`, `>=1.12`, `>=1.5` | `libs/portfolio` | Convex optimization (`MVO`, `BL`, `CVaR`, `ERC`, `HRP`), risk, attribution |
 | `polars` | `>=1.0` | `libs/features` | Feature computation |
+| `yfinance`, `exchange-calendars` | `>=0.2.40`, `>=4.5` | `libs/marketdata` | Zero-key default market data & session calendars |
+| `hmmlearn`, `scikit-learn` | declared in `libs/regime` | `libs/regime` | Chronological HMM regime detection `(M2)` |
 
-**Solver selection (`OQ-5`, `(Planned — E03)`).** `cvxpy` ships open-source solvers. E03 benchmarks `CLARABEL`, `HIGHS`, and `SCS` on cardinality, turnover, and CVaR fixtures and picks the default. Commercial solvers are not assumed.
+Open-source `cvxpy` solver benchmark (`CLARABEL`, `HIGHS`, `SCS`) resolves in M1 (`AD-7`).
 
-## Frontend `[Current / Live]`
+## Pillar 2 — GPU NLP & Hybrid RAG (`gpu-worker`, `M3`)
 
-| Package | Declared (`apps/web/package.json`) |
-|---------|------------------------------------|
-| `next` | `16.4.6` |
-| `react`, `react-dom` | `19.3.1` |
-| `typescript` (dev) | `^5.9.3` (pinned by [ADR-0001](adr/0001-web-tooling-and-jose-jwt.md)) |
-| `tailwindcss`, `@tailwindcss/postcss` | `^4` |
-| `next-auth` | `^4.24.15` |
-| `jose` | `^4.15.9` (direct dependency, ADR-0001; signs BFF JWTs) |
-| `@tanstack/react-query` | `^5.108.4` |
-| `@tanstack/react-table`, `@tanstack/react-virtual` | `^9.3.1`, `^3.14.31` |
-| `zustand` | `^5.1.0` |
-| `zod`, `react-hook-form`, `@hookform/resolvers` | `^4.6.7`, `^7.92.0`, `^7.0.10` |
-| `echarts`, `echarts-for-react` | `^6.1.0`, `^3.1.0` |
-| `lightweight-charts` | `^5.3.0`. Use `chart.addSeries(...)`; the v4 helper methods were removed. |
-| `cmdk`, `dompurify` | `^1.1.1`, `^3.5.0` |
-| `vitest` | `^5.1.2` (needs `vite` `^7`, ADR-0001) |
-| `@playwright/test`, `playwright` | `^1.65.2` |
-| `eslint`, `eslint-config-next` | `^10`, `16.4.6` |
-| `storybook` and addons | `^11.0.0` (core), `^8.6.14` (addons) |
+| Package / Model | Role | Target Hardware | Approx. VRAM |
+|---|---|---|---|
+| `torch` (CUDA), `transformers`, `sentence-transformers` | Local transformer inference | RTX 4050 (FP16, `gpu-worker` only) | — |
+| `ProsusAI/finbert` | Financial sentiment | RTX 4050 FP16 | ~0.45 GB |
+| `BAAI/bge-base-en-v1.5` | 768-d dense embeddings (`pgvector`) | RTX 4050 FP16 | ~0.25 GB |
+| `BAAI/bge-reranker-base` | Cross-encoder reranker (top-20 → top-5) | RTX 4050 FP16 | ~0.55 GB |
+| `spacy` (`en_core_web_sm`), `beautifulsoup4`, `lxml`, `tiktoken` | Cleaning, chunking, NER, entity linking | CPU | 0 GB |
+| **`pgvector`** (inside `timescale/timescaledb-ha:pg16`) | HNSW cosine vector index + Postgres FTS GIN | Postgres | — |
 
-Browser API calls go through `/api/proxy/*` only. The `generate:api` script writes `src/lib/generated/api-types.ts` from the running API's OpenAPI schema.
+## Pillar 3 — Multi-Agent Orchestration (`M4`)
+
+| Package | Role | Notes |
+|---|---|---|
+| **`langgraph`** `(Planned — M4)` | Stateful bounded multi-agent graph | Selected over CrewAI & A2A (`AD-8`). |
+| **`langgraph-checkpoint-postgres`** `(Planned — M4)` | Durable graph checkpoints (`PostgresSaver`) | Reuses PostgreSQL — no Redis needed. |
+| `langchain-core` `(Planned — M4)` | Thin tool/message primitives only | Avoid bloated legacy LangChain chains. |
+| `anthropic`, `openai`, optional `ollama` HTTP client | Pluggable `LLMProvider` | Local 3B–4B Q4_K_M on RTX 4050, cloud API, or CI `replay` fixtures. |
+
+## Core Backend `[Current / Live]`
+
+`fastapi>=0.115`, `uvicorn[standard]>=0.30`, `orjson>=3.10`, `httpx>=0.27`, `sqlalchemy[asyncio]>=2.0`, `alembic`, `pydantic>=2.7`, `pydantic-settings>=2.3`, `python-jose[cryptography]`, `structlog>=24.1`, `prometheus-fastapi-instrumentator>=7.0`, `opentelemetry-*` (`>=0.46b0` / `>=1.25`).
+
+## Frontend (`apps/web/package.json` on `main`)
+
+| Package | Declared | Note |
+|---|---|---|
+| `next` | `16.5.1` | Updated from `16.4.6` (`e57db65`) |
+| `react`, `react-dom` | `19.3.1` | |
+| `typescript` (dev) | `^5.9.3` | Pinned per [ADR-0001](adr/0001-web-tooling-and-jose-jwt.md) |
+| `tailwindcss`, `@tailwindcss/postcss` | `^4` | |
+| `next-auth` | `^4.24.15` | Legacy v4; requires `--legacy-peer-deps` |
+| `jose` | `^4.15.9` | Direct dep ([ADR-0001](adr/0001-web-tooling-and-jose-jwt.md)); signs BFF JWTs |
+| `@tanstack/react-query`, `@tanstack/react-table`, `@tanstack/react-virtual` | `^5.108.4`, `^9.3.1`, `^3.14.34` | |
+| `zustand`, `zod`, `react-hook-form`, `@hookform/resolvers` | `^5.1.0`, `^4.6.7`, `^7.93.0`, `^7.0.10` | |
+| `echarts`, `echarts-for-react`, `lightweight-charts` | `^6.1.0`, `^3.1.0`, `^5.3.0` | `lightweight-charts` v5: use `chart.addSeries(...)` |
+| `cmdk`, `dompurify` | `^1.1.1`, `^3.5.1` | |
+| `vitest`, `vite` (dev) | `^5.1.2`, `^8` | `vite` bumped `^7` → `^8` (`9ce91e8`; see ADR-0001 post-decision note) |
+| `@playwright/test`, `playwright` | `^1.66.0`, `^1.65.2` | |
+| `eslint`, `eslint-config-next` | `^10`, `16.5.1` | |
+| `storybook`, `@storybook/nextjs` | `^11.0.5` | Addons `@8.6.14` |
 
 ## Quality Tooling
 
-| Tool | Declared |
-|------|----------|
-| `ruff` | `>=0.17.6` |
-| `mypy` | `>=2.4.1` (strict in `domain`, `config`, `db`, `observability`, `auth`, `entities`, `universe`; relaxed elsewhere today) |
-| `pytest`, `pytest-asyncio`, `pytest-cov` | `>=9.2.0`, `>=1.5.0`, `>=7.1.0` |
-| `hypothesis` | `>=6.170.27` |
+`ruff>=0.17.6`, `mypy>=2.4.1` (target: expand strictness as packages are repaired), `pytest>=9.2.0`, `pytest-asyncio>=1.5.0`, `pytest-cov>=7.1.0`, `hypothesis>=6.170.27`. Always invoke via `uv run` (`uv run pytest` for full suite, not `make test`).
 
-Run Python tools through `uv run`. Run `uv run pytest` for the full suite; `make test` runs only the `unit`-marked subset.
+## Infrastructure & CI
 
-## Infrastructure
+| Component | Target | Status |
+|---|---|---|
+| PostgreSQL + TimescaleDB + `pgvector` | `timescale/timescaledb-ha:pg16` | Used in CI; Compose switch `(Planned — M0)` |
+| Caddy | `caddy:2-alpine` | Config fixes `(Planned — M5)` |
+| Prometheus, Grafana, Jaeger | Optional `obs` profile | Dev compose today |
+| GitHub Actions | `ci.yml`, `deploy.yml`, `docker.yml`, `adr-check.yml`, `infra-lint.yml` | Full pytest + web checks + `deploy.yml` CI gate `(Planned — M0)` |
 
-| Component | Version | Status |
-|-----------|---------|--------|
-| PostgreSQL + TimescaleDB | `timescale/timescaledb:2.15.0-pg16` | `[Current / Live]` |
-| Caddy | `caddy:2-alpine` | `[Current / Live]` in `compose.prod.yml`; config fixes `(Planned — E05)` |
-| Prometheus, Grafana, Jaeger | `prom/prometheus:v2.53.0`, `grafana/grafana:11.1.0`, `jaegertracing/all-in-one:1.58` | `[Current / Live]` in the dev compose file. Optional for v1. |
-| GitHub Actions | `ci.yml`, `deploy.yml`, `docker.yml`, `adr-check.yml`, `infra-lint.yml` | `[Current / Live]`. The `deploy.yml` gating on CI and full test coverage are E01 Story 3. |
+## Pruned / Non-Goals `[Pruned / Removed]`
 
-**Image budget.** The core `apps/api` image targets 800 MB or less compressed (`OKR-6`). It is not met today because `apps/api` still depends on `astraeus-rag` and `astraeus-agent-runtime`, which pull CUDA `torch` transitively.
-
-## Pruned / Non-Goals
-
-| Technology | Status | Note |
-|------------|--------|------|
-| PyTorch, Transformers, FinBERT, spaCy, BERTopic, UMAP, HDBSCAN, sentence-transformers | `[Pruned / Removed]` | Declared today only in pruned libraries (`libs/nlp`, `libs/rag`) |
-| LLM SDKs | `[Pruned / Removed]` | No LLM in core. An optional `ai` profile is `[Deferred]` (`OQ-1`). |
-| Redis, MinIO, Celery | `[Pruned / Removed]` | `libs/marketdata` still declares `redis` and `minio` client packages and `libs/config` still has Redis and MinIO settings. Removal is part of E01 Story 3 (`AD-2`). |
-| pgvector | `[Pruned / Removed]` | See [database-guide.md](database-guide.md) |
-| Kubernetes, Kafka, Redpanda | `[Pruned / Removed]` | Not used |
-| `websockets` streaming client | `[Deferred]` | `libs/marketdata` Alpaca streaming adapter; `OQ-2` |
-| `hmmlearn`, `scikit-learn` regime stack | `[Deferred]` | `libs/regime`; E04 |
+- `bertopic`, `hdbscan`, `umap-learn` (`libs/nlp` `topics` extra)
+- `redis`, `minio`, `celery`
+- `crewai`, A2A protocol
+- Kubernetes, Kafka, Redpanda
+- Broker/OMS SDKs (`INV-1`)

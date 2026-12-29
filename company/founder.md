@@ -1,9 +1,8 @@
 # Founder
 
-- **Profile:** Solo developer (Indian resident; SahilSatyam on git history). Strong full-stack and quant-infrastructure execution across Python 3.14, FastAPI, Next.js 16, TimescaleDB, cvxpy, and market-data pipelines.
-- **Goal for Astraeus:** Build a strictly analysis-only, local-first **Interactive `cvxpy` Constraint & Portfolio Stress-Test Studio**. The 2026-12-05 decision to avoid all live and paper trading remains in force. The 2026-12-06 pivot narrowed the product to private portfolio import, explicit constraint/infeasibility diagnostics, crisis stress overlays, risk attribution, and reproducible tearsheets, with zero-key market data and an optional public `READ_ONLY_DEMO`.
-- **Success criterion:** Still open. The candidate measures are regular personal use, adoption by other solo analysts, and engineering-showcase value. The v1 plan tests the narrow wedge through `E03` and the `E05` read-only demo rather than through a broad feature set.
-- **Current priority:** Finish `E01` (prune dead modules and make CI truthful), then `E02` (zero-key PIT data), `E03` (the portfolio studio), and `E05` (single-command ops and demo). `E04` backtesting/regime work is deferred until the wedge is validated.
-- **Time & team:** Solo engineer; a two-year project horizon was noted at inception. No external team, users, or revenue currently committed.
-- **What they want from Nadia:** Strategic and market analysis on keeping the scope narrow, validating the portfolio-risk wedge, and choosing the success measure before more implementation.
-- **Hardest part / how they take a push / what to avoid:** Open — to learn over sessions.
+- **Profile:** Solo developer (`SahilSatyam` on git history; Indian resident). Builds across Python, FastAPI, Next.js/React, PostgreSQL/TimescaleDB/`pgvector`, `cvxpy`, classical quant finance, NLP/RAG, and agentic systems.
+- **Goal for Astraeus:** A **bullet-proof, analysis-only resume flagship** that proves genuine depth across **three pillars**: (1) classical quantitative finance (full suite), (2) GPU-accelerated NLP & bitemporal hybrid RAG, and (3) bounded multi-agent orchestration (`LangGraph`).
+- **Working method:** Lock down honest, contradiction-free documentation and architecture invariants *first*, then execute cleanly milestone by milestone with real tests and reproducible evals — zero stub theater and zero unverified README numbers.
+- **Hardware:** Local **NVIDIA RTX 4050 (6 GB VRAM)** GPU — utilized intentionally for local FinBERT, BGE embeddings, cross-encoder reranking, and optional 3B–4B quantized synthesis.
+- **Runtime preference:** **Python `3.13`** across the entire workspace for stable ML/NLP/quant binary wheels.
+- **Non-negotiables:** Strictly analysis-only (`INV-1`), honest math/solver status (`INV-5`), PIT discipline (`INV-2`), zero LLM-fabricated math (`INV-8`), and zero stub tools or fake benchmarks (`INV-9`).

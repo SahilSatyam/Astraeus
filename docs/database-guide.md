@@ -2,24 +2,24 @@
 
 Status tags are defined in [architecture-overview.md](architecture-overview.md).
 
-## Engine
+## Engine & Image (`AD-2`)
 
 | Item | Value |
-|------|-------|
-| Server | PostgreSQL 16 with TimescaleDB 2.15, image `timescale/timescaledb:2.15.0-pg16` |
-| Extensions enabled at first boot | `timescaledb`, `pg_stat_statements` (`infra/docker/postgres/timescale.sh`) |
+|---|---|
+| Target image `(Planned — M0)` | **`timescale/timescaledb-ha:pg16`** — ships PostgreSQL 16, **TimescaleDB**, and **`pgvector`** natively (already used by `.github/workflows/ci.yml`). |
+| Current Compose image `[Current / Live]` | `timescale/timescaledb:2.15.0-pg16` (missing `pgvector`; `Dockerfile.postgres-cloud` manually compiles `pgvector v0.8.0`). Consolidate to `timescaledb-ha:pg16` in M0. |
+| Extensions | `timescaledb`, `pg_stat_statements`, **`vector`** (`pgvector` HNSW index for 768-d `bge-base-en-v1.5` embeddings). |
 | Runtime driver | SQLAlchemy 2.0 async with `asyncpg` |
-| Migrations | Alembic, async, in `libs/db/astraeus_db/migrations/versions/` |
+| Migrations | Alembic async in `libs/db/astraeus_db/migrations/versions/` |
 | Pool defaults | `ASTRAEUS_DB_POOL_SIZE=10`, `ASTRAEUS_DB_POOL_MAX_OVERFLOW=20`, `ASTRAEUS_DB_POOL_TIMEOUT_SECONDS=30` |
-| Connection env vars | `ASTRAEUS_DB_HOST`, `ASTRAEUS_DB_PORT`, `ASTRAEUS_DB_USER`, `ASTRAEUS_DB_PASSWORD`, `ASTRAEUS_DB_NAME` |
 
-`infra/docker/postgres/init.sql` also creates a second database, `astraeus_research`. No v1 code uses it. All application tables live in `astraeus`.
+> **Important correction on `202605291600_phase5_altdata_nlp.py`:** That migration checks `pg_available_extensions WHERE name = 'vector'` before creating the extension and HNSW index. On `timescale/timescaledb:2.15.0-pg16` it does **not** crash — instead it **silently skips** the vector column/HNSW index, quietly degrading hybrid RAG to BM25-only. Switching Compose files to `timescale/timescaledb-ha:pg16` (and asserting `vector` is installed in M0) eliminates this silent failure mode.
 
-Outside `local`, startup refuses the default database password.
+`infra/docker/postgres/init.sql` also creates `astraeus_research`; no active code uses it — remove or document in M0. Outside `local`, startup refuses the default database password.
 
 ## Running Migrations
 
-Run Alembic from `libs/db/`, never from the repository root:
+Always run Alembic from `libs/db/`, never the repository root:
 
 ```bash
 cd libs/db
@@ -27,52 +27,38 @@ uv run alembic upgrade head
 uv run alembic downgrade -1
 ```
 
-Shortcuts: `make migrate`, `make downgrade`, `make revision MSG="add foo"`.
+Shortcuts: `make migrate`, `make downgrade`, `make revision MSG="add foo"`. Automatic migration on `api` startup in production Compose is `(Planned — M5)`.
 
-The dev override compose file runs `alembic upgrade head` before starting `uvicorn`. Running it automatically in the production stack is `(Planned — E05)`; `compose.prod.yml` does not do it today.
+## Bitemporal & Vector Indexing Rules (`INV-2`)
 
-## Time and Bitemporal Rules (`INV-2`)
+- Store all timestamps as `UTC TIMESTAMPTZ`.
+- Pair `event_ts` with `knowledge_ts` on **market bars, features, universes, and filing/news documents**. Exclude rows where `knowledge_ts > as_of`.
+- Never overwrite SEC filing `available_at` / `knowledge_ts` with `now()`.
+- Index time-series hypertables on `(symbol, ts)` and PIT `knowledge_ts`.
+- On `document_chunk`, maintain **both** GIN full-text index (`to_tsvector('english', text)`) for BM25/FTS **and** HNSW cosine index (`vector_cosine_ops`) on `embedding` (`vector(768)` matching `BAAI/bge-base-en-v1.5`).
 
-- All market and feature timestamps are stored as UTC `TIMESTAMPTZ`.
-- Each fact carries `event_ts` and `knowledge_ts`. A query with an `as_of` must exclude rows where `knowledge_ts > as_of`.
-- Corrections are inserted as new rows with a later `knowledge_ts`.
-- Index time-series tables on `(symbol, ts)` and any `knowledge_ts` column used by point-in-time filters.
+## Schema Inventory `[Current / Live]` (from `libs/db/.../versions/`)
 
-## Schema `[Current / Live]` (from migrations)
+| Migration | Tables | Pillar / Disposition |
+|---|---|---|
+| `202605271200_phase1_market_data` | `instruments`, `market_bars_raw` (hypertable), `market_bars_adjusted` (hypertable), `corporate_actions`, `data_lineage`, `data_gaps`, `outbox` | Quant data (`instruments` vs `security_master` dedup in M1; `outbox` review/prune in M0) |
+| `202605281200_continuous_aggregates` | Bar rollups | Quant data |
+| `202605291200_ingestion_runs` | `ingestion_runs` | Quant data |
+| `202605291300_phase2_feature_store` | `feature_registry`, `feature_materialization_runs`, `universe`, `security_master`, `security_alias` | Quant data (PIT query fixes in M1) |
+| `202605291400_phase3_strategy` / `_registry` | `signal_panel` (hypertable), strategy registry | Quant — Backtest `(M2)` |
+| `202605291500_phase4_portfolio_risk` | `target_portfolios`, `portfolio_weights`, `risk_reports`, `risk_rejections`, `attribution_runs`, `task_runs`, `factor_returns` (hypertable) | Quant — Portfolio/Risk `(M1)` |
+| `202605291600_phase5_altdata_nlp` | documents, `document_chunk` (FTS + `pgvector` HNSW), `entity_mention`, topics | NLP/RAG `(M3)` (drop topic tables in M0; fix `entity_mention` population & `doc_id`/`chunk_id` join in M3) |
+| `202605311200_phase6_agent_runtime` | agent run/step tables | Multi-Agent `(M4)` (reconcile with LangGraph `PostgresSaver` checkpoint tables) |
+| `202605311300_phase7_recommender` | recommender/approval tables | `[Pruned / Removed]` — drop migration/tables in M0 |
 
-| Table | Migration | Purpose |
-|-------|-----------|---------|
-| `instruments` | `202605271200_phase1_market_data` | Instrument metadata |
-| `market_bars_raw` | same | Raw bars. Hypertable on `ts`. |
-| `market_bars_adjusted` | same | Adjusted bars. Hypertable on `ts`. |
-| `corporate_actions` | same | Splits and dividends |
-| `data_lineage` | same | Source, payload SHA-256, run metadata |
-| `data_gaps` | same | Detected missing sessions |
-| `outbox` | same | Event outbox (to be removed or archived; see Pruned section) |
-| `ingestion_runs` | `202605291200_ingestion_runs` | Backfill run tracking |
-| continuous aggregates | `202605281200_continuous_aggregates` | Rollups over bars |
-| `feature_registry`, `feature_materialization_runs` | `202605291300_phase2_feature_store` | Feature store metadata |
-| `universe`, `security_master`, `security_alias` | same | Bitemporal universe and security master |
-| `signal_panel` | `202605291400_phase3_strategy` | Signal storage. Hypertable on `ts`. Related to `[Deferred]` strategy code. |
-| `target_portfolios`, `portfolio_weights`, `risk_reports`, `risk_rejections`, `attribution_runs`, `task_runs` | `202605291500_phase4_portfolio_risk` | Daily pipeline tables. E03 decides reuse or replacement. |
-| `factor_returns` | same | Factor return series. Hypertable on `factor_date`. |
+## Planned Schema Additions `(Planned — M1..M4)`
 
-For columns and constraints, read the migration files. They are the source of truth.
-
-## Planned Tables `(Planned — E03)`
-
-`PortfolioHoldings` (with positions), `OptimizationRun` (objective, constraint set, raw solver status, weights only when `optimal`), and `RiskTearsheet`. Table design is deferred to the E03 architecture epic, along with the `instruments` versus `security_master` deduplication in E02.
+- **M1 (Portfolio Studio):** `portfolio_holdings`, `optimization_runs` (objective, constraints JSON, raw solver status, duals, weights only when `optimal`), `risk_tearsheets` (or reconciled onto existing phase 4 tables).
+- **M2 (Backtest & Regime):** `backtest_runs` (params, NAV ledger, costs, corrected PSR/DSR), `regime_snapshots` (chronological HMM posteriors & labels).
+- **M3 (RAG Evals):** `rag_eval_runs` (corpus version, Recall@k, MRR, citation faithfulness — linked from reproducible eval script).
+- **M4 (LangGraph):** LangGraph **`PostgresSaver`** tables (`checkpoints`, `checkpoint_blobs`, `checkpoint_writes`) via `langgraph-checkpoint-postgres`, linked by `thread_id` to `agent_runs`.
+- **Auth (Single-Operator Credentials):** Explicitly define operator login persistence / env-hashed credential bootstrap in M0 (currently missing from schema docs; see [security-architecture.md](security-architecture.md)).
 
 ## Backups
 
-`scripts/backup-db.sh` runs `pg_dump -Fc` inside the `astraeus-postgres-1` container and uploads the dump with `rclone`. Custom-format dumps restore with `pg_restore`, not `psql`. Dumps are not encrypted today; encryption and a verified restore drill are `(Planned — E05)`. See [runbooks.md](runbooks.md).
-
-## Pruned / Non-Goals
-
-| Item | Status | Detail |
-|------|--------|--------|
-| Vector search extension and embedding tables | `[Pruned / Removed]` | Migration `202605291600_phase5_altdata_nlp` still runs `CREATE EXTENSION IF NOT EXISTS vector`. The `timescale/timescaledb:2.15.0-pg16` image does not ship it, so that migration needs a cleanup before a clean `alembic upgrade head` is reliable on the v1 image. Fix in E01 Story 3. |
-| Document, chunk, entity-mention, and topic tables | `[Pruned / Removed]` | Same migration |
-| Agent-runtime tables | `[Pruned / Removed]` | `202605311200_phase6_agent_runtime` |
-| Recommender tables | `[Pruned / Removed]` | `202605311300_phase7_recommender` |
-| Outbox table and relay | `[Pruned / Removed]` | Streaming is `[Deferred]` (`OQ-2`) |
+`scripts/backup-db.sh` runs `pg_dump -Fc` inside `astraeus-postgres-1` and uploads via `rclone`. Restore with `pg_restore`, not `psql`. Dumps are **not encrypted today**; adding encryption (`age` or `rclone crypt`) and a verified restore drill is `(Planned — M5)`. See [runbooks.md](runbooks.md).

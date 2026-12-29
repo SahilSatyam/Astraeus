@@ -20,6 +20,7 @@ and this project adheres to [Conventional Commits](https://www.conventionalcommi
 - DR verification script for backtest reproducibility
 
 ### Changed
+- **Architecture realignment (2026-12-29, [ADR-0003](docs/adr/0003-full-suite-quant-rag-langgraph-gpu.md)):** Superseded the 2026-12-06 `cvxpy`-only pivot (`ADR-0002`) to align all docs, `company/`, and `AGENTS.md` with the 3-pillar engineering showcase (full classical quant suite, GPU hybrid RAG/NLP on RTX 4050 6 GB, LangGraph + `PostgresSaver` multi-agent orchestration), Python `3.13` target, `timescale/timescaledb-ha:pg16`, and invariants `INV-1`..`INV-9`. Removed unverified benchmarks from `README.md`.
 - **Scope pivot (2026-12-05):** Narrowed Astraeus strictly to quantitative market research and portfolio analysis; deprecated live/paper trading, OMS, broker adapters (`apps/oms`, `apps/recon_worker`, `libs/brokers`, `libs/trading`, `libs/risk`), and execution workflows
 - Upgraded Docker CI to build all service images
 - Enhanced API deps with auth integration
