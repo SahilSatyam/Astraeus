@@ -1,0 +1,62 @@
+{
+  "generation_hash": "1cc4c56c1e500370a6fc",
+  "inputs": {
+    "jinja2_version": "3.1.6",
+    "project_root": "/Users/mukesh/Projects/Astraeus",
+    "renderer_sha256": "802b9f8f4ebce0e80b2b51ffe2bdda7a4d36d40dbfa7a5d847571647518bd7db",
+    "resolved_values": {
+      "config.core.output_folder": "/Users/mukesh/Projects/Astraeus/_bmad-output",
+      "customization.workflow.activation_steps_append": [],
+      "customization.workflow.activation_steps_prepend": [],
+      "customization.workflow.implementation_handoff": "Launch a subagent with no prior conversation context, with this prompt:\n\n> Read {plan_file} fully and implement it — the plan is the sole source of truth. Load every file listed in its frontmatter `context:` before you start.\n>\n> Implement this plan yourself. Do not invoke `bmad-build`, `bmad-build-auto`, or `bmad-agent-dev`, and do not delegate the plan itself to another subagent. You may delegate only bounded subtasks with explicit deliverables; integrate their results and verify the complete implementation yourself.\n>\n> When done, report what you changed, how you verified it, and anything left incomplete or risky.\n>\n> Your final message is your report. Before sending it:\n>\n> - wait for any checks or tests that you started to finish\n> - stop a check that has shown no sign of progress for a long while, and report it as stuck\n> - terminate any server or watcher.\n",
+      "customization.workflow.on_complete": "",
+      "customization.workflow.open_plan": "",
+      "customization.workflow.persistent_facts": [],
+      "customization.workflow.quick_lenses": [
+        {
+          "id": "quick",
+          "instruction": "Launch a context-free subagent with this prompt:\n\nRead `{plan_file}` — the plan holding the acceptance criteria and intent — and the files its frontmatter `context:` lists. Read the agent instruction files (`AGENTS.md`, `CLAUDE.md`, or equivalents) at the repository root and in the directories the diff touches; those are the rules. Then read the unified diff at `{diff_file}` — it is the change under review.\n\nReport unmet requirements, invariants, OKR measurement checks, or legacy acceptance criteria (citing traced IDs when present), broken rules, and bugs. Each finding: the location, what goes wrong, and evidence checked against the surrounding code. Output a Markdown list of findings only — no severity, priority, or ranking.\n\nReview by inspection only. Do not modify code, run builds or tests, or invoke quality gates. Do not invoke any skill, and do not spawn subagents of your own — you are the reviewer. Return your findings as text in your final message; do not route them through any findings-reporting tool the host may offer.\n\n",
+          "name": "Quick"
+        }
+      ],
+      "customization.workflow.review": "quick",
+      "customization.workflow.route": "auto",
+      "customization.workflow.route_selection": "Decide whether to use a coding subagent (full) or implement directly (oneshot).\nUsing the information already gathered, with no further reading and minimal\nextra reasoning, estimate the lines of code to add or modify.\n100 lines or fewer: oneshot. Otherwise: full.\nIf the change touches more than five files and is not simple or mechanical,\nconsider upgrading to full.\n",
+      "initiative_folder": "/Users/mukesh/Projects/Astraeus/_bmad-output/initiative-astraeus-v1"
+    },
+    "skill_root": "/Users/mukesh/.agents/skills/bmad-build",
+    "source_sha256": {
+      "plan-template.md": "76d9e4d58680ff9395661ad67b96c3158fa81a98694badb2a5727f60d48a4110",
+      "references/claims-check.md": "6cb20a86d819b95272876bca0dffef59ca07ba6a373d804295066751043867c0",
+      "references/deletion-check.md": "0f1f124e4e957147e89164a272b10bedc694ad0d9ad2618c8610ac74ee9cb0da",
+      "review-prompts/edge-case-hunter.md": "b909fe0ec8e4daaf2550d0ec783618c5146261d0dbc0e054698ce00d0905a3d1",
+      "review-prompts/verification-gap.md": "6a37431885e9b1d2ad781cbf637e0b11eeb202f146cd4fca0020f9d733c09543",
+      "step-01-clarify-and-route.md": "10e3d4d9705aaa6c8d86ba8aaa735b92a7490eb18e7b1040749bbe93788d6b8e",
+      "step-02-plan.md": "ac60216a732678411edd19a016366d73d004be30e214d4eb670089be53b84289",
+      "step-03-implement.md": "90d51381abaf357b712eb360f8149c92125734ea113888dfbc8237bfd348d806",
+      "step-04-review.md": "d67121a1a026301d8b6cc4ae3a067eafd083d42e7c6bf14f0aea8b8d81880507",
+      "step-05-present.md": "b1aa999b9bc75f59aa29292a8b28326c74617d40e56a4034de7d0b851c0dbef0",
+      "step-oneshot.md": "f264d64733a68d7ceeb8961b75d84d50a120cc535473740429075d86d8a0d581",
+      "workflow.md": "e33996cb1c13363b174b1531ea0bd4a5028d7a13a4b1217abb40bbfb6808d916"
+    }
+  },
+  "outputs": {
+    "plan-template.md": "76d9e4d58680ff9395661ad67b96c3158fa81a98694badb2a5727f60d48a4110",
+    "references/claims-check.md": "6cb20a86d819b95272876bca0dffef59ca07ba6a373d804295066751043867c0",
+    "references/deletion-check.md": "0f1f124e4e957147e89164a272b10bedc694ad0d9ad2618c8610ac74ee9cb0da",
+    "review-prompts/edge-case-hunter.md": "b909fe0ec8e4daaf2550d0ec783618c5146261d0dbc0e054698ce00d0905a3d1",
+    "review-prompts/verification-gap.md": "6a37431885e9b1d2ad781cbf637e0b11eeb202f146cd4fca0020f9d733c09543",
+    "step-01-clarify-and-route.md": "d943f86e8fc17fea1e14c834e7775aaf1f0c3aab1b0d590440834801fc245852",
+    "step-02-plan.md": "164cd9ed073a288949d80985649c5c2b9a97c6cb8ef04038063b9120d62e042c",
+    "step-03-implement.md": "608404ed17e926ff244404ddf166517dd531edc11c46b4ca87dc931cbe330e6e",
+    "step-04-review.md": "440ca151d20513e0efd810504e4384081e37a77bb342bb29b16b0f1f961b2252",
+    "step-05-present.md": "f80158b9150b2ff933e426f9528381a4f39184bae66edc62460d72372bbc777c",
+    "step-oneshot.md": "c30df0f4b0065c7cda6bc599053e3025df89d1a14ec21783c88527185ffb8820",
+    "workflow.md": "ba2127126e0113cfe42401eb0aead986dd009204da5db5c72a85cd9ef555ac74"
+  },
+  "project_root": "/Users/mukesh/Projects/Astraeus",
+  "project_slug": "astraeus",
+  "root_hash": "0cbdbc98caaa",
+  "schema_version": 1,
+  "skill": "bmad-build"
+}

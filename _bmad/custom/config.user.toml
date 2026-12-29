@@ -1,0 +1,5 @@
+[core]
+active_initiative = "initiative-astraeus-v1"
+
+[modules.creative]
+voice_guide = ""
