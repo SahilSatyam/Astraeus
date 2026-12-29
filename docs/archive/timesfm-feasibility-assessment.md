@@ -1,5 +1,7 @@
 # Astraeus — Google TimesFM 3.0 Feasibility Assessment
 
+> **Status: Archived / Out of Scope (Superseded by [ADR-0002](../adr/0002-cvxpy-constraint-stress-studio-pivot.md) — ML/time-series foundation models are excluded from Astraeus v1).** Kept for history only. It also references pre-pivot execution components that no longer exist in scope.
+
 > **Executive Context:** Evaluation of integrating Google's **TimesFM 3.0** (Time Series Foundation Model) into the Astraeus quantitative research and trading platform.
 > **Key Finding:** **Conditionally Feasible via Sidecar Container / Microservice Architecture**. Direct in-process monorepo integration is currently blocked by Python 3.14 CPython binary incompatibility with PyTorch/JAX ecosystems.
 

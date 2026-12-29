@@ -1,212 +1,117 @@
 # Onboarding Guide
 
-## Welcome to Astraeus
+Status tags are defined in [architecture-overview.md](architecture-overview.md).
 
-Astraeus is an AI-powered quantitative market research and portfolio analysis platform (analysis-only — no order execution or live trading). This guide will get you productive in your first week.
+## What Astraeus Is
 
-## System Overview (5-minute version)
+A **Local-First Interactive `cvxpy` Constraint & Portfolio Stress-Test Studio**. You import private holdings, change constraints, and see exactly why a convex optimization is feasible or not, how the portfolio behaves under historical crisis scenarios, and what risk and attribution it carries. It is strictly analysis-only: no orders, no brokers, no live or paper trading (`INV-1`).
 
-**What it does:** Ingests market data, runs NLP on alternative data, builds point-in-time features, backtests strategies, optimizes/analyzes portfolios, and provides an AI research copilot.
+Read these first, in order:
 
-**How it's built:** Python 3.14 monorepo (19 libraries + 3 apps) with a Next.js frontend. Runs on Docker Compose locally and on a single VPS in production.
+1. [ADR-0002](adr/0002-cvxpy-constraint-stress-studio-pivot.md) for the decision and scope.
+2. [architecture-overview.md](architecture-overview.md) for topology and epic status.
+3. `_bmad-output/initiative-astraeus-v1/arch-spine-astraeus-v1/arch-spine-astraeus-v1.md` for the binding rules (`AD-1`..`AD-7`, `INV-1`..`INV-7`).
 
-**Key architectural choices:**
-- Outbox pattern for reliable event publishing
-- Point-in-time correctness for all financial data
-- Defense-in-depth (rate limiting → auth → RBAC → prompt-injection guardrails)
+## Milestone Status
 
----
+| Epic | What it delivers | State |
+|------|------------------|-------|
+| E01 | Security, contracts, pruning, truthful CI | Stories 1 and 2 merged; Story 3 (pruning, image diet, CI gate) not done |
+| E02 | Zero-key PIT market data and universe | Not started |
+| E03 | Portfolio and `cvxpy` risk studio | Not started. `libs/portfolio` exists as a tested library with no API routes. |
+| E05 | Single-command ops and `READ_ONLY_DEMO` | Demo guard middleware live; compose, Caddy, backup work not started |
+| E04 | Backtest and regime lab | `[Deferred]` post-v1 |
 
-## Development Setup
+Build order: E01 → E02 → E03 → E05.
+
+## Zero-Key Local Setup
+
+Target: 5 minutes or less from clone to a seeded Data Health view (`OKR-1`). Today this takes a few manual steps because auto-seed is `(Planned — E02)`.
 
 ### Prerequisites
 
-| Tool | Install |
+| Tool | Version |
 |------|---------|
-| Docker Desktop | [docker.com](https://www.docker.com/products/docker-desktop/) |
-| uv (Python) | `curl -LsSf https://astral.sh/uv/install.sh \| sh` |
-| Make | Pre-installed (macOS/Linux) or `choco install make` (Windows) |
-| Git | [git-scm.com](https://git-scm.com/) |
-| Node.js ≥ 20 | Only for frontend work |
+| Python | 3.14.7 (`.python-version`), managed by `uv` |
+| `uv` | 0.12.17 |
+| Docker Desktop (or Engine) | Current |
+| Node.js | 20 or newer, for `apps/web` |
+| `make` | Any |
 
-### First-Time Setup
+Python tools are not on the global path. Always run them through `uv run`.
 
-```bash
-git clone https://github.com/SahilSatyam/Astraeus.git
-cd Astraeus
-./scripts/bootstrap.sh   # Copies .env, installs Python deps, sets up hooks
-make dev                  # Builds and starts everything (~3 min first time)
-curl http://localhost:8000/healthz  # Verify
-```
-
-### What's Running After `make dev`
-
-| Service | URL | Purpose |
-|---------|-----|---------|
-| API | http://localhost:8000 | Main backend |
-| Swagger UI | http://localhost:8000/docs | Interactive API docs |
-| Jaeger | http://localhost:16686 | Distributed traces |
-| Grafana | http://localhost:3000 | Dashboards (admin/astraeus) |
-| Prometheus | http://localhost:9090 | Metrics |
-| MinIO Console | http://localhost:9001 | Object storage (astraeus/astraeus123) |
-| MLflow | http://localhost:5000 | Experiment tracking |
-| JupyterLab | http://localhost:8888 | Notebooks |
-
----
-
-## Project Structure
-
-```
-Astraeus/
-├── apps/           # Deployable services
-│   ├── api/        # FastAPI main service
-│   ├── workers/    # Background workers
-│   └── web/        # Next.js frontend
-├── libs/           # 19 shared Python libraries
-├── infra/docker/   # Docker Compose files
-├── scripts/        # Utility scripts
-├── docs/           # Documentation (you are here)
-└── Makefile        # Task runner
-```
-
-### Key Files to Read First
-
-1. `README.md` — Full project overview
-2. `pyproject.toml` — Workspace configuration, dependencies, tool settings
-3. `Makefile` — All available commands
-4. `.env.example` — All configuration variables
-5. `apps/api/astraeus_api/app.py` — API application factory
-6. `libs/config/astraeus_config/base.py` — Settings model
-
----
-
-## Development Workflow
-
-### Daily Commands
+### Steps
 
 ```bash
-make dev          # Start/rebuild stack
-make stop         # Pause (keep data)
-make logs         # Tail all logs
-make fmt          # Auto-format code
-make lint         # Check for issues
-make typecheck    # mypy strict
-make test         # Unit tests
+git clone <repo> && cd Astraeus
+make bootstrap                      # copies .env, runs uv sync, installs pre-commit
+make dev                            # builds api and workers images, starts infrastructure, smoke test
+make backfill SYMBOLS=SPY,AAPL,MSFT START=2024-01-01 END=2024-12-31   # zero-key Yahoo seed
+cd apps/web && npm ci --legacy-peer-deps && npm run dev
 ```
 
-### Making Backend Changes
+Then open the web app, sign in, and open **Data Health**. The API is at `http://localhost:8000` (`/docs` for OpenAPI). The web app does not call it directly; it uses `/api/proxy/*`.
 
-1. Edit code in `apps/` or `libs/`
-2. For hot-reload: run API locally against Docker services:
-   ```bash
-   make dev                    # Start infrastructure
-   docker compose stop api     # Stop containerized API
-   uv run uvicorn astraeus_api.main:app --reload --port 8000
-   ```
-3. Run checks: `make fmt lint typecheck test`
-4. Commit (pre-commit hooks run automatically)
+`make dev` currently also starts legacy services that v1 removes. That is expected until E01 Story 3 and E05.
 
-### Making Frontend Changes
+## Repository Map
+
+| Path | Contents |
+|------|----------|
+| `apps/api/astraeus_api/` | FastAPI app, middleware, routes |
+| `apps/web/src/app/` | Next.js routes and the BFF proxy |
+| `apps/workers/astraeus_workers/` | Batch jobs (to become the one-shot seed) |
+| `libs/portfolio/astraeus_portfolio/` | The core engine: optimizers, constraints, stress, risk, attribution, reporting |
+| `libs/marketdata`, `libs/universe`, `libs/features` | Point-in-time data |
+| `libs/{config,auth,contracts,domain,db,observability}` | Shared platform code |
+| `infra/docker/` | Compose files, Caddy, Postgres init, dashboards |
+| `_bmad-output/initiative-astraeus-v1/` | PRD, architecture spine, research, epics |
+| `docs/` | This documentation. `docs/archive/` holds retired documents. |
+| `company/decisions/` | Founder decisions, including the analysis-only scope |
+
+Modules slated for removal (`agent_runtime`, `recommender`, `ensemble`, `rag`, `nlp`, `altdata`, `entities`) and frozen modules (`strategy`, `regime`) are listed in [system-components.md](system-components.md). Do not build on them.
+
+## Verification Suite
+
+Run before opening a PR:
 
 ```bash
-cd apps/web
-npm install       # First time
-npm run dev       # Hot-reload on http://localhost:3001
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy apps libs
+uv run python scripts/import_audit.py
+uv run python scripts/env-lint.py
+uv run pytest                       # full suite; `make test` runs only the unit-marked subset
 ```
 
-### Adding a Database Table
+Integration tests need Postgres/TimescaleDB running: `uv run pytest -m integration`.
 
-1. Edit/create SQLAlchemy model
-2. Create migration: `make revision MSG="add my_table"`
-3. Apply: `make migrate`
-4. Verify: connect to DB and check
-
-### Adding a New API Endpoint
-
-1. Create route file in `apps/api/astraeus_api/routes/`
-2. Define router with FastAPI decorators
-3. Register in `apps/api/astraeus_api/routes/__init__.py`
-4. Include in `apps/api/astraeus_api/app.py`
-
-### Adding a New Library
-
-1. Create directory: `libs/my_lib/`
-2. Add `pyproject.toml` with package metadata
-3. Add to workspace in root `pyproject.toml` under `[tool.uv.sources]`
-4. Run `uv sync`
-
----
-
-## Testing
-
-### Test Markers
+Web (from `apps/web/`):
 
 ```bash
-make test         # Unit tests only (fast, no containers)
-make test-int     # Integration tests (needs running stack)
+npm ci --legacy-peer-deps
+npm test                            # vitest
+npm run lint                        # eslint
+./node_modules/.bin/tsc --noEmit --incremental false
+npm run build                       # next build
+npm run test:e2e                    # Playwright
 ```
 
-### Writing Tests
+CI today runs `ruff`, `mypy`, `pytest -m unit`, an integration job, `import_audit.py`, and `env-lint.py`. It does not run the full Python suite or any web checks yet (E01 Story 3).
 
-- Place tests in `tests/` subdirectory of each app/lib
-- Use `@pytest.mark.unit` or `@pytest.mark.integration`
-- Use `hypothesis` for property-based testing of domain logic
-- Use `pytest-asyncio` for async tests (auto mode enabled)
+## Conventions to Know
 
----
+- **Branches and commits:** feature branch off `main`, squash merge, Conventional Commits (`feat`, `fix`, `chore`, `refactor`, `docs`, `test`, `ci`, `infra`), subject under 70 characters.
+- **ADR required** before changing a top-level dependency, naming convention, error or logging schema, or top-level directory (`.github/workflows/adr-check.yml`).
+- **Environment enum:** `local`, `ci`, `staging`, `prod`. Never `production`.
+- **Routes are unprefixed** (`/md`, `/features`, `/portfolio`). Caddy strips `/api/v1/*`.
+- **Browser API calls** go through `/api/proxy/*` only.
+- **Run Alembic from `libs/db/`.**
+- **Never** place `datetime`, `date`, or `Decimal` under `if TYPE_CHECKING:` in `libs/contracts` (`AD-6`).
+- **Raw solver status** is surfaced, never replaced with fallback weights (`INV-5`).
+- **Point in time:** pair `event_ts` with `knowledge_ts` and exclude `knowledge_ts > as_of` (`INV-2`).
+- Add every new `libs/config` setting to `.env.example`.
 
-## Coding Standards
+## Pruned / Non-Goals
 
-### Python
-
-- **Formatter:** ruff format (line length 100)
-- **Linter:** ruff check (extensive rule set, see pyproject.toml)
-- **Type checker:** mypy strict mode
-- **Target:** Python 3.14
-- **Style:** Use `from __future__ import annotations` in all files
-
-### TypeScript
-
-- **Linter:** ESLint with Next.js config
-- **Formatter:** Prettier (via ESLint)
-- **Testing:** Vitest + Testing Library
-
-### Commit Messages
-
-Follow conventional commits or descriptive messages. Pre-commit hooks enforce:
-- No trailing whitespace
-- Files end with newline
-- No merge conflicts
-- No private keys
-- No large files (>500KB)
-- Valid YAML/TOML/JSON
-- LF line endings
-
----
-
-## Architecture Quick Reference
-
-```mermaid
-flowchart LR
-    Client --> Caddy --> API
-    Caddy --> Web
-    API --> DB[(PostgreSQL)]
-    API --> Redis[(Redis)]
-    API --> MinIO[(MinIO)]
-    Workers --> DB
-    Workers --> Redis
-```
-
-**Data flows left-to-right:**
-- Market data sources → Workers → PostgreSQL → Feature Store → Strategy Backtester → Portfolio & Risk Analytics → Research UI
-- Documents → NLP Pipeline → Embeddings → RAG → AI Research Copilot
-
----
-
-## Getting Help
-
-- **API docs:** http://localhost:8000/docs (interactive Swagger)
-- **Traces:** http://localhost:16686 (Jaeger — see how requests flow)
-- **Dashboards:** http://localhost:3000 (Grafana — system metrics)
-- **This documentation:** `docs/` directory
-- **Code search:** Use your IDE or `grep -r "pattern" apps/ libs/`
+Order execution, multi-agent workflows, NLP and RAG, streaming, and the cache and object-store services are `[Pruned / Removed]`. Do not propose them in new work without a new ADR.

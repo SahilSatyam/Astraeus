@@ -1,226 +1,145 @@
 # Operational Runbooks
 
-## Service Startup
+Status tags are defined in [architecture-overview.md](architecture-overview.md). Commands marked **works today** were checked against `main`. Anything else is `(Planned — E0X)`.
 
-### Full Stack (Local Development)
+## 1. Start and Stop
 
-```bash
-# Start all services
-make dev
-
-# Verify health
-curl http://localhost:8000/healthz
-```
-
-**What happens:**
-1. Docker Compose builds app images
-2. Starts infrastructure (Postgres, Redis, MinIO, Jaeger, Prometheus, Grafana)
-3. Waits for health checks to pass
-4. Runs MinIO bucket initialization
-5. Runs `scripts/verify-stack.sh` smoke test
-
-### Production Startup
+### Local development (works today)
 
 ```bash
-# On VPS
-cd /opt/astraeus
-docker compose -f compose.prod.yml up -d --remove-orphans
+make bootstrap     # copy .env, uv sync, pre-commit
+make dev           # build images, up -d --wait, run the init profile, scripts/verify-stack.sh
+make ps            # container status
+make logs          # tail logs
+make stop          # stop, keep volumes
+make down          # remove containers, keep volumes
+make clean         # remove containers and volumes (destructive)
 ```
 
-**Startup order (enforced by depends_on):**
-1. PostgreSQL (waits for `pg_isready`)
-2. Redis (waits for `redis-cli ping`)
-3. MinIO (waits for health endpoint)
-4. API (runs migrations, then starts uvicorn)
-5. Workers
-6. Web
-7. Caddy (depends on API + Web)
-
-### Individual Service Restart
+`make dev` builds the `api` and `workers` images and starts the infrastructure services. It does not start the web UI. Run the UI separately:
 
 ```bash
-# Restart just the API
-docker compose -f infra/docker/compose.yml -f infra/docker/compose.override.yml restart api
-
-# Restart workers
-docker compose -f infra/docker/compose.yml -f infra/docker/compose.override.yml restart workers
+cd apps/web && npm ci --legacy-peer-deps && npm run dev
 ```
 
----
+After E05, `docker compose up` is the single command and includes `web` (`(Planned — E05)`).
 
-## Service Shutdown
-
-### Graceful Shutdown (Local)
+### Production
 
 ```bash
-make stop    # Stop containers, keep volumes
-make down    # Remove containers, keep volumes
+docker compose -f infra/docker/compose.prod.yml --env-file .env.prod up -d
 ```
 
-### Graceful Shutdown (Production)
+Blocked until E05: the file uses an invalid `ASTRAEUS_ENV` value and does not run migrations. See [deployment-architecture.md](deployment-architecture.md).
+
+## 2. Health Checks
 
 ```bash
-docker compose -f compose.prod.yml down
+curl -fsS http://localhost:8000/healthz     # liveness
+curl -fsS http://localhost:8000/readyz      # database connectivity; 503 if down
+curl -fsS http://localhost:8000/version
+curl -fsS http://localhost:8000/metrics | head
 ```
 
-### Workers Graceful Shutdown
+## 3. Database Migrations
 
-Workers handle SIGINT/SIGTERM:
-1. Set stop event
-2. Cancel all async tasks
-3. Wait for in-flight work to complete
-4. Close Redis publisher connection
-5. Exit cleanly
-
----
-
-## Incident Response
-
-### High Error Rate (>5% 5xx)
-
-1. **Check logs:** `make logs` or `docker compose logs api --tail=100`
-2. **Check traces:** Open Jaeger (http://localhost:16686), filter by error=true
-3. **Check DB:** `docker exec -it astraeus-postgres-1 pg_isready`
-4. **Check Redis:** `docker exec -it astraeus-redis-1 redis-cli ping`
-5. **Check rate limiting:** Look for 429 responses in logs
-6. **Restart if needed:** `docker compose restart api`
-
-### Database Connection Exhaustion
-
-**Symptoms:** Requests timing out, "connection pool exhausted" in logs
-
-**Resolution:**
-1. Check active connections: `SELECT count(*) FROM pg_stat_activity;`
-2. Kill idle connections: `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE state = 'idle' AND query_start < now() - interval '10 minutes';`
-3. Increase pool size: Set `ASTRAEUS_DB_POOL_SIZE=20` and restart
-4. Check for connection leaks in recent code changes
-
----
-
-## Disaster Recovery
-
-### Database Backup
+Run from `libs/db/`, never from the repository root:
 
 ```bash
-# Manual backup
-make backup
-# Runs: scripts/backup-db.sh
-
-# Backup command (inside container)
-docker exec astraeus-postgres-1 pg_dump -U astraeus -d astraeus | gzip > backup_$(date +%Y%m%d).sql.gz
+cd libs/db && uv run alembic upgrade head
+cd libs/db && uv run alembic downgrade -1
 ```
 
-### Database Restore
+## 4. Zero-Key Market Data Seed and Re-Seed
+
+**Works today** (manual, through the existing backfill script):
 
 ```bash
-# Stop services that write to DB
-docker compose stop api workers
-
-# Restore from backup
-gunzip -c backup_20260531.sql.gz | docker exec -i astraeus-postgres-1 psql -U astraeus -d astraeus
-
-# Re-run migrations (in case backup is older)
-make migrate
-
-# Restart services
-docker compose start api workers
+make backfill SYMBOLS=SPY,AAPL START=2024-01-01 END=2024-12-31
+make replay SOURCE=yahoo START=2024-01-01 END=2024-01-31
 ```
 
-### Full Environment Recovery
+**API alternative:** `POST /md/backfill` and `POST /md/replay` need an `OPERATOR` or `SERVICE` token.
+
+**Inspect results:** `GET /md/runs`, `/md/gaps`, `/md/lineage`, `/md/dlq`, or the web `/data-health` page.
+
+**Re-seed procedure**
+
+1. Check `GET /md/gaps` for the missing sessions.
+2. Re-run the backfill for the affected symbols and date range. Each run records a SHA-256 payload hash in `data_lineage`; confirm in `/md/lineage` that the re-run replaced or added the expected rows.
+3. If `/md/dlq` has entries, inspect the reason (usually a malformed or rate-limited Yahoo response), fix, and replay.
+4. Confirm the gap is closed.
+
+Yahoo Finance is an unofficial source. Rate limits and schema changes break it periodically. Expect to retry with a smaller symbol list or a later time.
+
+One-shot automatic seeding on startup is `(Planned — E02)`.
+
+## 5. Backup and Restore
+
+### Backup
+
+`scripts/backup-db.sh` runs `pg_dump -Fc` in the `astraeus-postgres-1` container, uploads with `rclone`, and prunes remote files older than 30 days. The dump is **unencrypted** today. Encryption `(Planned — E05)`.
+
+### Restore
+
+Custom-format dumps need `pg_restore`:
 
 ```bash
-# On a fresh VPS:
-git clone https://github.com/SahilSatyam/Astraeus.git /opt/astraeus
-cd /opt/astraeus
-
-# Restore .env.prod from secure backup
-cp /path/to/backup/.env.prod .
-
-# Pull images and start
-docker compose -f compose.prod.yml pull
-docker compose -f compose.prod.yml up -d
-
-# Restore database from backup
-gunzip -c backup.sql.gz | docker exec -i astraeus-postgres-1 psql -U astraeus -d astraeus
+rclone copy hetzner-s3:astraeus-backups/daily/astraeus-YYYYMMDD-HHMMSS.dump /tmp/
+docker exec -i astraeus-postgres-1 pg_restore -U astraeus -d astraeus --clean --if-exists < /tmp/astraeus-YYYYMMDD-HHMMSS.dump
 ```
 
----
+If you pass the file as a path inside the container, copy it in first with `docker cp`.
 
-## Rollback Procedures
+### Restore drill (run quarterly, `(Planned — E05)` as a scripted check)
 
-### Application Rollback
+1. Start a throwaway Postgres container from the same image.
+2. Restore the latest dump into it with `pg_restore`.
+3. Run `cd libs/db && uv run alembic current` against it and confirm it matches `head`.
+4. Query row counts for `market_bars_adjusted` and `data_lineage` and compare with production.
+5. Delete the throwaway container.
+
+## 6. `READ_ONLY_DEMO` Toggle and Verification
+
+1. Set `ASTRAEUS_READ_ONLY_DEMO=true` in `.env.prod` and restart `api` and `web`.
+2. Verify reads work: `curl -i https://$DOMAIN/api/v1/md/bars?...` returns `200`.
+3. Verify writes are blocked:
 
 ```bash
-# On VPS — roll back to previous image tag
-export TAG=sha-abc1234  # Previous known-good SHA
-docker compose -f compose.prod.yml pull
-docker compose -f compose.prod.yml up -d --remove-orphans
+curl -i -X POST https://$DOMAIN/api/v1/md/backfill
 ```
 
-### Database Migration Rollback
+Expected: `403` with `application/problem+json` and `code: astraeus.api.read_only_demo` (`INV-7`).
+4. Health paths stay open.
+5. To leave demo mode, unset the variable and restart.
+
+## 7. `cvxpy` Solve Timeout and Infeasibility Triage `(Planned — E03)`
+
+These routes do not exist yet. The rules below are the E03 design.
+
+| Response | Meaning | Action |
+|----------|---------|--------|
+| `optimal` | Solver found a solution | Use the weights |
+| `infeasible` | Constraints cannot all hold | Read the returned raw status and active constraint groups. Relax the likely culprits first: `turnover`, `box`, `tracking_error`, `concentration`, `sector`. Do not expect fallback weights (`INV-5`). |
+| `unbounded` | Objective has no bound | Add a budget or `box` constraint |
+| `solver_error` | Solver failed or hit the budget | Retry with a looser tolerance, fewer constraints, or a different open-source solver (`CLARABEL`, `HIGHS`, `SCS`, `OQ-5`). Solves run under a 3 s solver limit and an 8 s outer timeout (`AD-7`). |
+| `429` | Rate limited | Wait, or raise `ASTRAEUS_RATE_LIMIT_*` for your host |
+
+## 8. Auth Incidents
+
+- **Everything returns `401` in prod:** check that `ASTRAEUS_AUTH_JWT_SECRET` matches between `api` and `web`, and that the BFF token `iss` and `aud` are `astraeus` and `astraeus-api`.
+- **API refuses to start:** `ASTRAEUS_ENV` is not `local` and `ASTRAEUS_AUTH_ENABLED=false`, or a default secret is still set.
+- **Every user shows the same IP in logs and hits `429` together:** `ASTRAEUS_API_FORWARDED_ALLOW_IPS` does not include the proxy address.
+
+## 9. Disk Space
 
 ```bash
-# Roll back one migration
-make downgrade
-
-# Roll back to specific revision
-cd libs/db && uv run alembic downgrade 202605291500
+docker system df
+docker exec astraeus-postgres-1 psql -U astraeus -d astraeus -c "SELECT pg_size_pretty(pg_database_size('astraeus'));"
 ```
 
-**Warning:** Some migrations are destructive (DROP TABLE). Always check the downgrade function before rolling back.
+Prune unused images with `docker image prune`. Do not run `docker volume prune` on a production host without a verified backup.
 
-### Redis Recovery
+## Pruned / Non-Goals
 
-Redis uses AOF persistence. On corruption:
-```bash
-docker compose stop redis
-docker volume rm astraeus_redisdata
-docker compose up -d redis
-```
-
-**Impact:** Rate limit counters reset, cached data lost. No data loss for persistent state (all in PostgreSQL).
-
-### MinIO Recovery
-
-```bash
-# Re-create buckets
-docker compose --profile init run --rm minio-init
-```
-
-**Impact:** If MinIO data volume is lost, raw document bodies are gone. Metadata in PostgreSQL remains. Re-ingest documents from sources.
-
----
-
-## Monitoring Checks
-
-### Health Check Commands
-
-```bash
-# API liveness
-curl -f http://localhost:8000/healthz
-
-# API readiness (checks DB)
-curl -f http://localhost:8000/readyz
-
-# PostgreSQL
-docker exec astraeus-postgres-1 pg_isready -U astraeus -d astraeus
-
-# Redis
-docker exec astraeus-redis-1 redis-cli ping
-
-# MinIO
-curl -f http://localhost:9000/minio/health/live
-```
-
-### Log Inspection
-
-```bash
-# All services
-make logs
-
-# Specific service
-docker compose logs api --tail=50 --follow
-
-# Filter for errors
-docker compose logs api 2>&1 | grep '"level":"error"'
-```
+Runbooks for the cache service, object store, NLP workers, topic refits, stream lag, and broker reconciliation are `[Pruned / Removed]`. They covered components outside the v1 scope.

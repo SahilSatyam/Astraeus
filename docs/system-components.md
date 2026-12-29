@@ -1,202 +1,108 @@
 # System Components
 
-## Application Services
+Status tags are defined in [architecture-overview.md](architecture-overview.md). Everything below was verified against `main` unless it is tagged `(Planned — E0X)`.
 
-### 1. API Service (`apps/api`)
+## Applications
 
-**Purpose:** Primary HTTP interface for the platform. Serves CRUD operations, AI copilot, recommendations, market data queries, and health probes.
+### `apps/api` — FastAPI service `[Current / Live]`
 
-**Responsibilities:**
-- Request routing and validation
-- Authentication and authorization enforcement
-- Rate limiting (per-route, Redis-backed)
-- Observability instrumentation (traces, metrics, structured logs)
-- OpenAPI schema generation
+- **Purpose:** HTTP interface for market data inspection today, and for portfolio and risk routes in E03.
+- **Entrypoint:** `astraeus_api.main:app`; factory `astraeus_api.app.create_app`.
+- **Mounted routers that belong to v1:** health (`/healthz`, `/readyz`, `/version`), market data (`/md/*`), features (`/features`, read-only). `/metrics` is exposed by the Prometheus instrumentator.
+- **Middleware:** `ProxyHeadersMiddleware` (outermost), `ReadOnlyDemoMiddleware`, `RateLimitMiddleware`, `RequestContextMiddleware`.
+- **Errors:** RFC 7807 `application/problem+json` through `AstraeusError` handlers.
+- **Planned:** `/portfolio/*` routers `(Planned — E03)`. See [api-reference.md](api-reference.md).
 
-**Dependencies:**
-- PostgreSQL (via `astraeus-db`)
-- Redis (rate limiting, caching)
-- MinIO (document storage for RAG)
-- All `libs/*` packages
+### `apps/web` — Next.js 16 BFF and UI `[Current / Live]`
 
-**Public Interfaces:**
-- `GET /healthz` — Liveness probe
-- `GET /readyz` — Readiness probe (checks DB connectivity)
-- `GET /version` — Service metadata
-- `GET /metrics` — Prometheus scrape endpoint
-- `POST /agents/runs` — Start AI workflow
-- `GET /agents/runs/{id}` — Get workflow status
-- `GET /agents/runs/{id}/trace` — Get workflow trace
-- Market data, features, alt-data, RAG, recommender, HITL routes
+Active route tree:
 
-**Internal Workflow:**
+| Route | Purpose |
+|-------|---------|
+| `/` | Home with a link to Data Health |
+| `/data-health` | Market data runs, gaps, lineage |
+| `/login` | Credentials sign-in (NextAuth 4) |
+| `/api/auth/[...nextauth]` | NextAuth handlers |
+| `/api/health` | Web health check |
+| `/api/proxy/[...path]` | BFF proxy. Forwards `/${path}` to FastAPI with an HS256 JWT (see [ADR-0001](adr/0001-web-tooling-and-jose-jwt.md)). |
+
+Portfolio, import, optimize, stress, and tearsheet pages are `(Planned — E03)`.
+
+### `apps/workers` — batch CLI `[Current / Live, needs rework]`
+
+`astraeus_workers.main` currently runs long-lived tasks: an outbox relay, a streaming task, and a nightly scheduler. The v1 target is a **one-shot zero-key Yahoo Finance seed job** `(Planned — E02)`.
+
+## Libraries
+
+### Core engine: `libs/portfolio` (`astraeus_portfolio`) `[Current / Live as a library]`
+
+The crown jewel. Pure `cvxpy`, NumPy, and SciPy math with no API wiring yet.
+
+| Area | Modules |
+|------|---------|
+| Optimizers | `mvo` (`MeanVarianceOptimizer`), `black_litterman`, `cvar` (`CVaROptimizer`), `risk_parity` (`RiskParityOptimizer`, ERC). HRP support lives in `risk_parity.py` and `risk/clustering.py`. |
+| Constraints (8) | `beta`, `box`, `concentration`, `factor_neutral`, `liquidity`, `sector`, `tracking_error`, `turnover` |
+| Covariance | `sample`, `ledoit_wolf`, `factor_model` |
+| Risk | `risk/var_cvar.py` (historical, parametric, Monte Carlo VaR/CVaR), `risk/clustering.py`, `risk/validation.py` |
+| Stress scenarios (4) | `gfc_2008`, `covid_2020`, `rate_shock`, `flash_crash` |
+| Attribution | `brinson` (Brinson-Fachler), `factor_model` (factor regression), `runner` |
+| Reporting | `risk_report`, `attribution_report`, `exposure`, `pdf` (`DailyReportRenderer`) |
+| Orchestration | `daily_job`, `pit`, `replay`, `tasks` (not wired to the API) |
+
+Caveats to resolve in E03:
+
+- `optimizers/fallback.py` implements a constraint-relaxation `FallbackExecutor` whose default action is `HOLD_PRIOR`. `INV-5` requires surfacing raw solver status without substituting weights. The studio must not route user solves through it.
+- Known math defects from the baseline (zeroed asset betas in `run_factor_attribution`, VaR percent-versus-fraction scale) are scheduled for E03.
+
+### Data and platform libraries `[Current / Live]`
+
+| Package | Role |
+|---------|------|
+| `astraeus_marketdata` | Adapters (`yahoo`, `polygon`, `alpaca`, `alphavantage`, `fred`), ingestion with SHA-256 payload hashing and `data_lineage`, DLQ, gap detection, `adjustments.py`, exchange calendars |
+| `astraeus_universe` | Bitemporal security master and universe membership |
+| `astraeus_features` | Feature registry, point-in-time retrieval, factor inputs |
+| `astraeus_domain` | Identifiers and exceptions |
+| `astraeus_contracts` | Shared Pydantic DTOs and `ProblemDetails` |
+| `astraeus_config` | `ASTRAEUS_*` settings and the `Environment` enum (`local`, `ci`, `staging`, `prod`) |
+| `astraeus_auth` | HS256 JWT validation, `Role` (`VIEWER`, `ANALYST`, `OPERATOR`, `SERVICE`), `public_paths` slash-boundary matching |
+| `astraeus_db` | Async SQLAlchemy engines and Alembic migrations (run from `libs/db/`) |
+| `astraeus_observability` | `structlog` setup, OpenTelemetry tracing |
+
+## Pruned & Deferred Scope
+
+Do not build on these. They remain on `main` only until their removal lands.
+
+| Module | Tag | Disposition |
+|--------|-----|-------------|
+| `libs/agent_runtime` | `[Pruned / Removed]` | Delete in E01 Story 3 (`AD-1`) |
+| `libs/recommender` | `[Pruned / Removed]` | Delete in E01 Story 3 |
+| `libs/ensemble` | `[Pruned / Removed]` | Delete in E01 Story 3 |
+| `libs/rag` | `[Pruned / Removed]` | Decouple from core API in E01 Story 3; fate of an optional `ai` extra is `OQ-1` |
+| `libs/nlp` | `[Pruned / Removed]` | Same as `libs/rag` |
+| `libs/altdata` | `[Pruned / Removed]` | Same as `libs/rag` |
+| `libs/entities` | `[Pruned / Removed]` | Same as `libs/rag` |
+| `apps/api` routers `agents`, `altdata`, `hitl`, `rag`, `recommender` | `[Pruned / Removed]` | Still mounted in `create_app` today. Delete in E01 Story 3. |
+| `apps/workers` `altdata_ingest`, `nlp_worker`, `topic_refit`, `streaming` | `[Pruned / Removed]` | Delete or archive. Streaming is `[Deferred]` (`OQ-2`). |
+| `libs/strategy` | `[Deferred]` | Backtest engines and strategies. Frozen post-v1 (E04). |
+| `libs/regime` | `[Deferred]` | HMM regime detection. Frozen post-v1 (E04). |
+
+Other pre-pivot infrastructure still present in `infra/docker/` is described in [deployment-architecture.md](deployment-architecture.md).
+
+## Dependency Direction
+
 ```mermaid
 flowchart TD
-    A[Incoming Request] --> B[ProxyHeadersMiddleware]
-    B --> C[RequestContextMiddleware]
-    C --> D[RateLimitMiddleware]
-    D --> E[FastAPI Router]
-    E --> F[Auth Dependency]
-    F --> G[Business Logic]
-    G --> H[Database/Cache]
-    H --> I[Response Serialization]
+    API["apps/api"] -.->|"Planned — E03"| PORT["astraeus_portfolio"]
+    API --> MD["astraeus_marketdata"]
+    API --> FEAT["astraeus_features"]
+    API --> AUTH["astraeus_auth"]
+    API --> CON["astraeus_contracts"]
+    FEAT --> UNI["astraeus_universe"]
+    MD --> DB["astraeus_db"]
+    UNI --> DB
+    PORT --> DOM["astraeus_domain"]
+    WRK["apps/workers"] --> MD
+    WEB["apps/web"] -.->|"HTTP via BFF proxy"| API
 ```
 
-**Error Handling:** Centralized exception handlers convert `AstraeusError` to RFC 7807 Problem Details JSON. Unhandled exceptions return 500 with a correlation request_id.
-
-**Scalability:** Stateless — can run multiple replicas behind Caddy. Rate limiting state shared via Redis.
-
-**Failure Modes:**
-- DB unavailable → `/readyz` returns 503, liveness still OK
-- Redis unavailable → Rate limiter falls back to in-memory (per-process)
-- MinIO unavailable → RAG/document endpoints degrade gracefully
-
----
-
-### 2. Workers Service (`apps/workers`)
-
-**Purpose:** Background task execution — streaming ingestion, outbox relay, nightly batch jobs.
-
-**Responsibilities:**
-- Outbox relay: Drains outbox table into Redis Streams (every 2 seconds)
-- Gap detection: Compares exchange calendar vs actual data (nightly)
-- Corporate action adjustment: Rebuilds adjusted price bars (nightly)
-- Streaming ingestion: WebSocket connection for live market bars (continuous)
-
-**Dependencies:**
-- PostgreSQL (market data tables, outbox)
-- Redis Streams (event publishing)
-- Alpaca WebSocket API (streaming)
-
-**Internal Workflow:**
-```mermaid
-flowchart TD
-    A[Worker Startup] --> B[Configure Logging + Tracing]
-    B --> C[Create Session Factory]
-    C --> D[Create Stream Publisher]
-    D --> E[Launch Tasks]
-    E --> F[Outbox Relay Task]
-    E --> G[Nightly Scheduler Task]
-    E --> H[Streaming Worker Task]
-    F --> I[Loop: SELECT unpublished → XADD → UPDATE]
-    G --> J[Loop: Gap Detection → Adjustment Rebuild]
-    H --> K[WebSocket → Parse → INSERT bars]
-    L[SIGINT/SIGTERM] --> M[Stop Event Set]
-    M --> N[Cancel All Tasks]
-    N --> O[Graceful Shutdown]
-```
-
-**Error Handling:** Each task runs independently with its own error handling. Streaming worker auto-restarts with 10-second backoff on failure.
-
-**Scalability:** Single instance (outbox relay requires single-writer semantics). Streaming can be sharded by symbol.
-
-**Failure Modes:**
-- Redis unavailable → Outbox relay logs events (no publish), retries on reconnect
-- Alpaca WS disconnect → Auto-reconnect with exponential backoff
-- Nightly job failure → Logged, retried next cycle
-
----
-
-### 3. Web Frontend (`apps/web`)
-
-**Purpose:** Next.js 16 single-page application providing the quantitative research and portfolio analysis UI.
-
-**Responsibilities:**
-- Portfolio analytics, exposures, and factor attribution dashboards
-- Strategy backtest comparison and optimization views
-- Market data charts (ECharts, Lightweight Charts)
-- AI research copilot chat interface
-- Analytical recommendation review
-
-**Dependencies:**
-- API Service (REST + WebSocket)
-- NextAuth 4 (authentication)
-
-**Technology:**
-- Next.js 16 (App Router, SSR)
-- React 19
-- Tailwind CSS 4
-- TanStack Query (data fetching)
-- TanStack Table (data grids)
-- Zustand (client state)
-- Zod (validation)
-- ECharts + Lightweight Charts (visualization)
-
----
-
-## Shared Libraries
-
-```mermaid
-graph TD
-    subgraph Core
-        domain[astraeus-domain]
-        contracts[astraeus-contracts]
-        config[astraeus-config]
-        db[astraeus-db]
-        observability[astraeus-observability]
-        auth[astraeus-auth]
-        entities[astraeus-entities]
-    end
-
-    subgraph Market Data
-        marketdata[astraeus-marketdata]
-        universe[astraeus-universe]
-        features[astraeus-features]
-    end
-
-    subgraph Intelligence
-        nlp[astraeus-nlp]
-        altdata[astraeus-altdata]
-        rag[astraeus-rag]
-        agent_runtime[astraeus-agent-runtime]
-        recommender[astraeus-recommender]
-    end
-
-    subgraph Quant
-        portfolio[astraeus-portfolio]
-        strategy[astraeus-strategy]
-        regime[astraeus-regime]
-        ensemble[astraeus-ensemble]
-    end
-
-    config --> domain
-    db --> config
-    observability --> config
-    auth --> config
-    marketdata --> db
-    marketdata --> contracts
-    features --> db
-    nlp --> db
-    altdata --> nlp
-    rag --> db
-    agent_runtime --> rag
-    recommender --> features
-    portfolio --> features
-    strategy --> portfolio
-    regime --> features
-    ensemble --> strategy
-```
-
-### Library Catalog
-
-| Library | Purpose | Key Exports |
-|---------|---------|-------------|
-| `astraeus-domain` | Pure domain types, no IO | `Symbol`, `StrategyId`, `RunId`, `AstraeusError` |
-| `astraeus-contracts` | Shared DTOs and event schemas | `BarEvent`, `HealthResponse`, `PortfolioWeight`, `SignalEvent` |
-| `astraeus-config` | Centralized pydantic-settings | `Settings`, `DatabaseSettings`, `RedisSettings`, `Environment` |
-| `astraeus-db` | SQLAlchemy models + Alembic migrations | `Base`, `get_engine`, `get_sessionmaker`, `dispose_engines` |
-| `astraeus-observability` | Logging, tracing, metrics | `configure_logging`, `configure_tracing`, `Redactor` |
-| `astraeus-auth` | JWT validation + RBAC | `Principal`, `Role`, `get_current_user`, `require_role` |
-| `astraeus-marketdata` | Market data ingestion + streaming | Adapters, gap detection, adjustments, outbox relay |
-| `astraeus-universe` | Asset universe management | Bitemporal membership tracking |
-| `astraeus-features` | Feature store DSL | Registration, materialization, PIT retrieval |
-| `astraeus-nlp` | NLP pipeline | Sentiment (FinBERT), NER (spaCy), embeddings, topics (BERTopic) |
-| `astraeus-altdata` | Alternative data ingestion | Reddit, RSS, SEC EDGAR connectors |
-| `astraeus-rag` | RAG retrieval | Hybrid BM25 + vector search with reciprocal rank fusion |
-| `astraeus-agent-runtime` | AI agent framework | Workflow orchestrator, step execution, cost tracking |
-| `astraeus-recommender` | ML recommendations | Analytical recommendation pipeline with explainability |
-| `astraeus-portfolio` | Portfolio optimization & risk | Convex optimization (cvxpy), VaR/CVaR, stress tests, factor attribution |
-| `astraeus-strategy` | Strategy research & backtesting | Strategy registry, fill/cost models, signal generation, PSR/DSR metrics |
-| `astraeus-regime` | Market regime detection | Hidden Markov Models (hmmlearn) |
-| `astraeus-ensemble` | Strategy ensemble | Multi-strategy combination logic |
-| `astraeus-entities` | Business entities | Shared entity definitions |
+`scripts/import_audit.py` enforces import boundaries in CI.
